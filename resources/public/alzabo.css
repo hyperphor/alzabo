@@ -225,3 +225,17 @@ tr.az-center > * { background-color: #fad7a0; }
 .az-index.az-collapsed .az-divider { cursor: default; }
 .az-divider.az-dragging ~ .az-side, .az-index:has(.az-dragging) { user-select: none; }
 @media (max-width: 900px) { .az-divider { display: none; } }
+
+/* Grouped schemas: the row of group links above a group's graph, and the overview page */
+.az-groups { padding: 8px 20px; background: #fafafa; border-bottom: 1px solid #ddd; font-size: 13px; line-height: 2.1; }
+.az-section { margin-right: 14px; white-space: normal; }
+.az-section-label { font-weight: 700; color: #666; margin-right: 6px; text-transform: uppercase; font-size: 11px; }
+.az-chip { display: inline-block; border: 1px solid #bbb; border-radius: 12px; padding: 0 9px; margin: 0 4px 0 0; color: #333; text-decoration: none; background: #fff; }
+.az-chip:hover { background: #eef4fa; }
+.az-chip.az-current { background: #333; color: #fff; border-color: #333; }
+.az-chip .az-count { opacity: .6; font-size: 11px; }
+.az-chip-all { font-weight: 700; }
+.az-group { margin: 6px 0; }
+.az-groups-index .az-overview { overflow: auto; margin: 10px 0 20px; border: 1px solid #ddd; border-radius: 4px; }
+.az-groups-index .az-overview svg { max-width: 100%; height: auto; }
+.az-groups-index td.az-count { text-align: right; width: 4em; color: #666; }

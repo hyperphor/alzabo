@@ -70,8 +70,15 @@
 ;;; Display icon for a kind, e.g. an emoji ("🎯"); consumers decide how to render it.
 (s/def ::icon string?)
 
+;;; Optional partition of a schema's kinds into named groups (e.g. the subslices of a large ontology).
+;;; A kind says which group it is in with :group; the schema's :groups map gives each group's
+;;; :label, :doc, :color and :section (a heading to file groups under). The HTML generator draws one
+;;; graph per group while search and links span the whole schema.
+(s/def ::group keyword?)
+(s/def ::groups (s/map-of keyword? map?))
+
 (s/def ::kind (s/keys :req-un [::fields]
-                      :opt-un [::doc
+                      :opt-un [::doc ::group
                                ::uri
                                ::reference?  ;TODO reference is too CANDEL-specific, replace with a kind-labels or tags or something
                                ::extends
@@ -107,7 +114,7 @@
                                  ::graph-attrs ::node-attrs ::edge-attrs]))
 
 (s/def ::schema (s/keys :req-un [::kinds]
-                        :opt-un [::enums ::version ::title
+                        :opt-un [::enums ::version ::title ::groups
                                  ::categories ::explanation ::render]))
 
 ;; Forward declaration for inheritance validation (defined later in file)

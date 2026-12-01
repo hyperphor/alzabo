@@ -46,10 +46,14 @@
   [kind]
   (str (name kind) ".html"))
 
+(defn- group-url
+  [group]
+  (str (name group) ".html"))
+
 (defn- static-ctx
   "Render context for static pages, see hyperphor.alzabo.render."
   [schema]
-  {:schema schema :href kind-url :index-href "index.html"})
+  {:schema schema :href kind-url :index-href "index.html" :group-href group-url})
 
 (defn output-file
   [output-path file]
@@ -117,17 +121,23 @@
       (or label (inflect/titleize (name cat)))])])
 
 (defn- index->html
-  "Index body: graph pane (inline `svg`) beside a side pane holding the detail mount point and kind/enum lists."
-  [{:keys [kinds enums explanation] :as schema} svg]
+  "Index body: graph pane (inline `svg`) beside a side pane holding the detail mount point and kind/enum lists.
+  With `group` (see group-page), `schema` holds only that group's kinds and the page is marked data-group
+  so the client can send links to other groups' pages."
+  [{:keys [kinds enums explanation] :as schema} svg & [group]]
   (let [ctx (static-ctx schema)
         categories (:categories (with-graph-defaults schema))
-        groups (group-by #(get % :category :default) (vals (u/self-label :id kinds)))
+        ;; Ghost kinds (a group page's out-of-group parents) are drawn, not listed
+        listed (into {} (remove (comp :ghost? val)) kinds)
+        by-category #(group-by (fn [k] (get k :category :default)) (vals (u/self-label :id %)))
+        groups (by-category listed)
         ;; Categories that actually have kinds, in declared order
-        used (filter groups (keys categories))]
-    [:div.az-index
+        used (filter groups (keys categories))
+        drawn (filter (by-category kinds) (keys categories))]
+    [:div.az-index (when group {:data-group (name group)})
      [:div.az-graph-pane
-      (when (> (count used) 1)
-        (category-legend categories used))
+      (when (> (count drawn) 1)
+        (category-legend categories drawn))
       [:div.az-graph (raw-string svg)]]
      [:div.az-side
       [:div#az-detail]
@@ -229,7 +239,8 @@
                        :fillcolor (get-in categories [category :color])}
                       (get-in categories [category :node-attrs])
                       (:node-attrs kind-def))])
-     :edges (for [{:keys [id class from to field cardinality]} (render/graph-edges schema)]
+     :edges (for [{:keys [id class from to field cardinality]} (render/graph-edges schema)
+                  :when (and (contains? kinds from) (contains? kinds to))]
               (if (= class "rel")
                 [(clean from)
                  (clean to)
@@ -355,10 +366,155 @@
     (io/copy (io/reader r) (io/file (output-file output-path file)))
     (throw (ex-info (str "Missing resource " resource "; build it with `lein cljsbuild once uberjar`") {}))))
 
+
+;;; Grouped schemas: one graph page per group, one overview page, kind pages and search over everything
+
+(defn- ordered-groups
+  "[[group-id group-def]...] sorted by :order then name."
+  [{:keys [groups]}]
+  (sort-by (fn [[g {:keys [order]}]] [(or order Integer/MAX_VALUE) (name g)]) groups))
+
+(defn- group-counts
+  [{:keys [kinds]}]
+  (frequencies (map :group (vals kinds))))
+
+(def ^:private external-category
+  {:label "Parent in another group"
+   :color "#eeeeee"
+   :node-attrs {:style "dashed,filled" :fontcolor "#666666" :color "#999999"}})
+
+(defn- group-schema
+  "`schema` restricted to the kinds of `group`, plus each one's parents from other groups as bare :ghost? kinds
+  (so a group's graph shows what it hangs from). Other links out of the group are absent."
+  [schema group]
+  (let [own (into {} (filter (fn [[_ k]] (= group (:group k)))) (:kinds schema))
+        ghosts (into {} (for [p (distinct (mapcat #(schema/get-parents schema %) (keys own)))
+                              :when (and (get-in schema [:kinds p]) (not (contains? own p)))]
+                          [p (-> (get-in schema [:kinds p])
+                                 (select-keys [:doc :uri :group :icon])
+                                 (assoc :fields {} :category :external :ghost? true))]))]
+    (-> schema
+        (assoc :kinds (merge own ghosts))
+        (assoc-in [:categories :external] external-category))))
+
+(defn- groups-nav
+  "Row of links to every group's page (and the overview), grouped under their :section, current one marked."
+  [schema current]
+  (let [counts (group-counts schema)]
+    [:nav.az-groups
+     [:a.az-chip.az-chip-all {:href "index.html"} "All groups"]
+     (for [gs (partition-by (comp :section second) (ordered-groups schema))]
+       [:span.az-section
+        (when-let [sec (:section (second (first gs)))] [:span.az-section-label sec])
+        (for [[g {:keys [label doc color]}] gs]
+          [:a.az-chip {:href (group-url g)
+                       :class (when (= g current) "az-current")
+                       :title (or doc "")
+                       :style (when color {:border-color color})}
+           (or label (name g)) " " [:span.az-count (get counts g 0)]])])]))
+
+(defn- cross-group-edges
+  "{[from-group to-group] n}: how many relations and inheritance links run between different groups."
+  [{:keys [kinds] :as schema}]
+  (frequencies
+   (for [{:keys [from to]} (render/graph-edges schema)
+         :let [gf (get-in kinds [from :group]) gt (get-in kinds [to :group])]
+         :when (and gf gt (not= gf gt))]
+     [gf gt])))
+
+(def ^:private overview-max-edges
+  "The overview draws only this many of the heaviest links between groups; all of them make a hairball."
+  70)
+
+(defn- overview-svg
+  "Graphviz SVG of the groups themselves, an edge for each pair with links between them, weighted by their number."
+  [schema]
+  (let [counts (group-counts schema)
+        q pr-str
+        dot (str "digraph overview {\n"
+                 "graph [rankdir=LR nodesep=0.25 ranksep=1.2 overlap=false splines=true];\n"
+                 "node [shape=box style=\"rounded,filled\" fontname=\"Lato\" fontsize=13 fillcolor=\"#a9cce3\"];\n"
+                 "edge [color=\"#5b7fa6aa\" arrowsize=0.7];\n"
+                 (s/join (for [[g {:keys [label color doc]}] (ordered-groups schema)]
+                           (format "%s [label=%s URL=%s tooltip=%s fillcolor=%s];\n"
+                                   (q (name g))
+                                   (q (str (or label (name g)) "\n" (get counts g 0) " kinds"))
+                                   (q (group-url g)) (q (or doc "")) (q (or color "#a9cce3")))))
+                 (s/join (for [[[a b] n] (take overview-max-edges (sort-by (comp - val) (cross-group-edges schema)))]
+                           (format "%s -> %s [penwidth=%.2f tooltip=%s];\n"
+                                   (q (name a)) (q (name b))
+                                   (+ 0.4 (Math/log10 (inc n))) (q (str n " links")))))
+                 "}\n")]
+    (-> (graph/dot->format dot "svg")
+        (s/replace #"(?s)<\?xml.*?\?>" "")
+        (s/replace #"(?s)<!DOCTYPE.*?>" "")
+        (s/replace #"(?s)<!--.*?-->" "")
+        s/trim)))
+
+(defn- groups-index->html
+  "Overview page body for a grouped schema: the graph of groups, and each group with its description."
+  [{:keys [explanation] :as schema}]
+  (let [counts (group-counts schema)]
+    [:div.container.az-groups-index
+     (when explanation (into [:div.explanation] explanation))
+     [:p.az-intro "Each group below has its own graph. Search (top right) and links reach every kind in every group."]
+     [:div.az-overview (raw-string (overview-svg schema))]
+     (for [gs (partition-by (comp :section second) (ordered-groups schema))]
+       [:div
+        [:h2 (or (:section (second (first gs))) "Groups")]
+        [:table.table.table-sm
+         [:tbody
+          (for [[g {:keys [label doc]}] gs]
+            [:tr
+             [:th [:a {:href (group-url g)} (or label (name g))]]
+             [:td.az-count (get counts g 0)]
+             [:td (render/linkify doc)]])]]])]))
+
+(defn- group-page
+  "Write <group>.html: that group's graph and kind list, with the whole schema behind search and detail."
+  [schema output-path group]
+  (let [sub (group-schema schema group)
+        {:keys [label doc]} (get-in schema [:groups group])
+        sub (cond-> sub doc (assoc :explanation [[:p doc]]))
+        svg (write-graphviz sub (output-file output-path (str (name group) ".dot")))]
+    (html-out output-path (group-url group)
+              (format "%s - %s - Alzabo" (or label (name group)) (:title schema))
+              schema
+              [:div
+               (groups-nav schema group)
+               (index->html sub (inline-svg svg) group)])))
+
+(defn- grouped-schema->html
+  [{:keys [kinds enums title groups] :as schema} output-path]
+  (fs/mkdirs output-path)
+  (with-open [o (clojure.java.io/writer (output-file output-path "schema.edn"))]
+    (pp/pprint schema o))
+  (spit (output-file output-path "schema.js") (schema-js schema))
+  (let [ctx (static-ctx schema)]
+    (doseq [[kind {:keys [group]}] kinds]
+      (html-out output-path (kind-url kind)
+                (format "%s - %s - Alzabo" (name kind) title)
+                schema
+                (render/kind-page (assoc ctx :index-href (if group (group-url group) "index.html")) kind)))
+    (doseq [enum (keys enums)]
+      (html-out output-path (kind-url enum)
+                (format "%s - %s - Alzabo" (name enum) title)
+                schema
+                (render/enum-page ctx enum))))
+  (doseq [[g _] (ordered-groups schema)]
+    (group-page schema output-path g))
+  (html-out output-path "index.html" (format "%s - Alzabo" title) schema
+            (groups-index->html schema))
+  (copy-resource "public/alzabo.css" output-path "alzabo.css")
+  (copy-resource "public/jsu/client.js" output-path "client.js")
+  nil)
+
 (defn schema->html
   "Generate HTML docs for a schema, including .svg and related files, writing them to output-path."
-  [{:keys [kinds enums title] :as schema} output-path]
-  (let [ctx (static-ctx schema)]
+  [{:keys [kinds enums title groups] :as schema} output-path]
+  (if (seq groups)
+    (grouped-schema->html schema output-path)
+    (let [ctx (static-ctx schema)]
     (fs/mkdirs output-path)
     ;; Write out the schema itself – used by autocomplete, enflame, etc
     (with-open [o (clojure.java.io/writer (output-file output-path "schema.edn"))]
@@ -385,4 +541,4 @@
     (copy-resource "public/alzabo.css" output-path "alzabo.css")
     ;; The uberjar build is a single file
     (copy-resource "public/jsu/client.js" output-path "client.js")
-    nil))
+    nil)))

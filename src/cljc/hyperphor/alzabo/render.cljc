@@ -118,6 +118,17 @@
   [{:keys [index-href]}]
   [:a.az-back {:href index-href} "← schema"])
 
+(defn group-label
+  [schema group]
+  (or (get-in schema [:groups group :label]) (name group)))
+
+(defn- group-line
+  "Which group (a subslice, for ontologies) `kind` is in, linked to that group's graph page."
+  [{:keys [schema group-href]} kind]
+  (when-let [g (get-in schema [:kinds kind :group])]
+    [:div.az-group [:b "Group: "]
+     [:a {:href ((or group-href #(str (name %) ".html")) g)} (group-label schema g)]]))
+
 (defn kind-page
   [{:keys [schema] :as ctx} kind]
   (let [{:keys [unique-id label doc icon]} (get-in schema [:kinds kind])
@@ -131,6 +142,7 @@
      (when (seq parents)
        (-> [:div.az-extends [:b "Extends: "]]
            (into (interpose ", " (map #(kind-link ctx %) parents)))))
+     (group-line ctx kind)
      [:h3 "Fields"]
      (field-table ctx kind-columns
                   (for [[field props] all-fields]

@@ -123,3 +123,29 @@
     (is (re-find #"<g id=\"k__loner7\" class=\"node kind cat__default\"" packed))
     (is (re-find #"<g id=\"r__root__link__k0\" class=\"edge rel\"" packed))
     (is (re-find #"<g id=\"isa__k3__root\" class=\"edge isa\"" packed))))
+
+;;; Grouped schemas: a graph page per group, kind pages and search schema for everything
+(deftest test-groups
+  (let [schema {:title "Grouped"
+                :groups {:a {:label "Group A" :doc "The first group" :order 0 :section "S"}
+                         :b {:label "Group B" :order 1 :section "S"}}
+                :kinds {:Thing {:group :a :fields {}}
+                        :Widget {:group :a :extends :Thing :fields {:madeBy {:type :Maker}}}
+                        :Maker {:group :b :fields {}}
+                        :Gadget {:group :b :extends :Thing :fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (let [files (set (map fs/base-name (fs/list-dir output-path)))
+          a (slurp (str output-path "a.html"))
+          b (slurp (str output-path "b.html"))
+          widget (slurp (str output-path "Widget.html"))]
+      (is (every? files ["index.html" "a.html" "b.html" "a.dot" "b.dot" "Thing.html" "Maker.html" "schema.js"]))
+      (testing "a group page draws its own kinds, and out-of-group parents as ghosts"
+        (is (re-find #"data-group=\"a\"" a))
+        (is (re-find #"k__Widget" a))
+        (is (not (re-find #"k__Maker" a)))
+        (is (re-find #"k__Thing" b))                    ;Gadget's parent, drawn as a ghost
+        (is (not (re-find #"<tr data-kind=\"Thing\"" b)) "ghosts are not listed"))
+      (testing "kind pages name their group and link back to its page"
+        (is (re-find #"Group: </b><a href=\"a.html\">Group A" widget))
+        (is (re-find #"href=\"a.html\">← schema" widget))))))
