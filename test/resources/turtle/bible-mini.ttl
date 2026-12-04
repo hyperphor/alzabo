@@ -97,3 +97,23 @@ ex2:Scribe a owl:Class ;
     rdfs:range ex2:Person .
 
 :Baruch a ex2:Scribe .
+
+# Restrictions become fields on the restricted class
+:Judge a owl:Class ;
+    rdfs:subClassOf :Person ,
+        [ a owl:Restriction ; owl:onProperty :judges ; owl:someValuesFrom :Place ] ,
+        [ a owl:Restriction ; owl:onProperty :judges ; owl:allValuesFrom :Thing ] ,
+        [ a owl:Restriction ; owl:onProperty :father ; owl:someValuesFrom :Prophet ] ,
+        [ a owl:Restriction ; owl:onProperty :term ; owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ; owl:onProperty :tribe ; owl:hasValue :Judah ] .
+
+:judges a owl:ObjectProperty ;
+    rdfs:comment "Where a judge held court." .
+
+:term a owl:DatatypeProperty ;
+    rdfs:range xsd:integer .
+
+:tribe a owl:ObjectProperty ;
+    rdfs:range :Tribe .
+
+:Tribe a owl:Class .

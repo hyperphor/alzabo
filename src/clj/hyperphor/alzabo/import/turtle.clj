@@ -4,7 +4,7 @@
             [hyperphor.alzabo.schema :as schema])
   (:import [org.apache.jena.rdf.model Model Resource RDFNode Statement]
            [org.apache.jena.riot RDFDataMgr]
-           [org.apache.jena.vocabulary RDF RDFS OWL XSD]))
+           [org.apache.jena.vocabulary RDF RDFS OWL OWL2 XSD]))
 
 ;;; Convert RDFS/OWL ontologies (Turtle, or anything else Jena reads) to Alzabo schemas.
 ;;; Requires org.apache.jena/jena-arq on the classpath (a :provided dependency of alzabo).
@@ -15,6 +15,9 @@
 ;;;   rdf:Property / owl:*Property     -> field on each rdfs:domain class (incl. owl:unionOf); no domain -> dropped
 ;;;   rdfs:range                       -> xsd primitive, or a kind; classes not defined here -> :string
 ;;;   owl:FunctionalProperty           -> :cardinality :one, otherwise :many (RDF properties are multi-valued)
+;;;   rdfs:subClassOf an owl:Restriction on p -> field p on the class, typed by the restriction's filler
+;;;                                       (someValuesFrom, allValuesFrom, onClass, onDataRange; else p's range),
+;;;                                       :one if the restriction caps it at 1; it replaces a domain field p
 ;;;   skos:definition, else rdfs:comment, else rdfs:label -> :doc
 ;;;   other literal-valued statements on a class, and annotation-property values -> :annotations
 ;;;   a resource typed with a class here (not itself a class or property) -> an instance of its most
@@ -262,6 +265,57 @@
             kinds
             (sort-by #(.getURI ^Resource (first %)) found))))
 
+(defn- restriction-filler-type
+  "Kind or primitive a restriction's filler names: a class or datatype, or the first named class of a union."
+  [model ^RDFNode filler class-keys]
+  (if (.isAnon filler)
+    (some class-keys (named (expand-unions model [filler])))
+    (range-type (.asResource filler) class-keys)))
+
+(defn- restriction-field
+  "[property-key field] for restriction `r`, or nil if it is not on a named property."
+  [^Model model ^Resource r class-keys]
+  (when-let [p (first (named (objects model r OWL/onProperty)))]
+    (let [p (.as ^Resource p org.apache.jena.rdf.model.Property)
+          filler (first (mapcat #(objects model r %)
+                                [OWL/someValuesFrom OWL/allValuesFrom OWL2/onClass OWL2/onDataRange]))
+          base (property-field model p class-keys)
+          caps-at-one? (some #(when (.isLiteral ^RDFNode %) (= 1 (.getInt (.asLiteral ^RDFNode %))))
+                             (mapcat #(objects model r %)
+                                     [OWL/cardinality OWL/maxCardinality OWL2/qualifiedCardinality OWL2/maxQualifiedCardinality]))]
+      [(->key p)
+       (cond-> base
+         filler (assoc :type (or (restriction-filler-type model filler class-keys) (:type base)))
+         caps-at-one? (assoc :cardinality :one))])))
+
+(def ^:private filler-precedence
+  "When a class has several restrictions on one property, the field takes the first of these kinds."
+  [OWL/someValuesFrom OWL2/onClass OWL/allValuesFrom OWL2/onDataRange])
+
+(defn- restriction-rank
+  [model ^Resource r]
+  (or (first (keep-indexed (fn [i p] (when (seq (objects model r p)) i)) filler-precedence))
+      (count filler-precedence)))
+
+(defn- add-restriction-fields
+  "Fields from the owl:Restriction superclasses of each class."
+  [kinds model classes class-keys]
+  (reduce (fn [kinds c]
+            (let [restrictions (->> (objects model c RDFS/subClassOf)
+                                    (filter #(.isAnon ^RDFNode %))
+                                    (map #(.asResource ^RDFNode %))
+                                    (filter #(seq (objects model % OWL/onProperty)))
+                                    (sort-by #(restriction-rank model %))
+                                    reverse)]  ;so the highest-precedence restriction is assoc'd last
+              (reduce (fn [kinds r]
+                        (if-let [[k field] (restriction-field model r class-keys)]
+                          (assoc-in kinds [(class-keys c) :fields k] field)
+                          kinds))
+                      kinds
+                      restrictions)))
+          kinds
+          classes))
+
 (defn- ontology-title
   [model]
   (some #(doc model %) (subjects-of-type model OWL/Ontology)))
@@ -296,6 +350,7 @@
                           (reduce #(assoc-in %1 [%2 :fields (->key prop)] field) kinds domains)))
                       kinds
                       (properties model))
+        kinds (add-restriction-fields kinds model classes class-keys)
         kinds (if instances?
                 (add-instances kinds model class-keys
                                (into (set (keys class-keys)) (concat (properties model) (annotation-properties model)

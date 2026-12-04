@@ -6,7 +6,7 @@
 (def schema (sut/ttl->schema "test/resources/turtle/bible-mini.ttl"))
 
 (deftest test-kinds
-  (is (= #{:Thing :Person :Prophet :Place :Event :Book :ex2.Person :Scribe} (set (keys (:kinds schema)))))
+  (is (= #{:Thing :Person :Prophet :Place :Event :Book :ex2.Person :Scribe :Judge :Tribe} (set (keys (:kinds schema)))))
   (is (= "Bible mini ontology" (:title schema)))
   (is (= "A person mentioned in the text." (get-in schema [:kinds :Person :doc])))
   (is (= "http://example.org/bible#Person" (get-in schema [:kinds :Person :uri]))))
@@ -67,3 +67,13 @@
     (is (= :ex2.Person (get-in schema [:kinds :Scribe :extends])))
     (is (= :ex2.Person (get-in schema [:kinds :Book :fields :copiedBy :type])))
     (is (= [{:id :Baruch}] (get-in schema [:kinds :Scribe :instances])))))
+
+(deftest test-restriction-fields
+  (let [field #(get-in schema [:kinds :Judge :fields %])]
+    (is (= {:type :Place :cardinality :many :doc "Where a judge held court."} (field :judges))
+        "someValuesFrom outranks allValuesFrom; the property's doc comes along")
+    (is (= {:type :Prophet :cardinality :one} (field :father))
+        "the filler narrows the domain field's type; functional stays :one")
+    (is (= {:type :long :cardinality :one} (field :term)) "maxCardinality 1 gives :one; no filler, so the range")
+    (is (= {:type :Tribe :cardinality :many} (field :tribe)) "hasValue takes the property's range"))
+  (is (= :Person (get-in schema [:kinds :Person :fields :father :type])) "the domain field itself is unchanged"))
