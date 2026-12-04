@@ -36,6 +36,9 @@
             ;; Lay out inheritance alone, components packed into a block, then draw relations straight over it.
             ;; For big, shallow taxonomies, which dot otherwise makes very wide; ignores :clusters?
             :pack? false
+            ;; Draw each kind's named instances beside it, at most :max-instances per kind
+            :instances? true
+            :max-instances render/default-max-instances
             }})
 
 (defn- with-graph-defaults
@@ -53,7 +56,8 @@
 (defn- static-ctx
   "Render context for static pages, see hyperphor.alzabo.render."
   [schema]
-  {:schema schema :href kind-url :index-href "index.html" :group-href group-url})
+  {:schema schema :href kind-url :index-href "index.html" :group-href group-url
+   :instance-href (fn [kind id] (str (kind-url kind) "#" (render/instance-anchor id)))})
 
 (defn output-file
   [output-path file]
@@ -120,6 +124,15 @@
       [:span.legend-swatch {:style {:background color}}]
       (or label (inflect/titleize (name cat)))])])
 
+(defn- instances-summary
+  "Collapsed list of a kind's instances, for its row in the index."
+  [schema kind]
+  (let [insts (schema/instances schema kind)]
+    (when (seq insts)
+      [:details.az-instance-list
+       [:summary (count insts) (if (= 1 (count insts)) " instance" " instances")]
+       (interpose ", " (map schema/instance-name insts))])))
+
 (defn- index->html
   "Index body: graph pane (inline `svg`) beside a side pane holding the detail mount point and kind/enum lists.
   With `group` (see group-page), `schema` holds only that group's kinds and the page is marked data-group
@@ -158,7 +171,8 @@
               (for [kind (sort-by :id kinds)]
                 [:tr {:data-kind (name (:id kind))}
                  [:th (render/kind-link ctx (:id kind))]
-                 [:td (render/linkify (:doc kind))]])]]]))
+                 [:td (render/linkify (:doc kind))
+                  (instances-summary schema (:id kind))]])]]]))
        [:h2 "Enums"]
        [:table.table.table-sm
         [:tbody
@@ -219,7 +233,8 @@
   [schema]
   (let [{:keys [kinds categories render]} (with-graph-defaults schema)
         {:keys [orientation width height edge-labels? xlabels? taxonomy? graph-attrs node-attrs edge-attrs label-wrap]} render
-        clean (fn [kind] (s/replace (name kind) \- \_))]
+        clean (fn [kind] (s/replace (name kind) \- \_))
+        instances (render/graph-instances schema)]
     {:name "schema"
      :graph-attrs (merge {:rankdir (case orientation
                                      :horizontal "LR"
@@ -229,7 +244,8 @@
                          graph-attrs)
      :node-attrs node-attrs
      :edge-attrs edge-attrs
-     :nodes (for [[kind {:keys [doc category icon] :as kind-def :or {category :default}}] (category-sorted kinds categories)]
+     :nodes (concat
+             (for [[kind {:keys [doc category icon] :as kind-def :or {category :default}}] (category-sorted kinds categories)]
               [(clean kind)
                (merge {:URL (kind-url kind)
                        :id (render/node-id kind)
@@ -239,7 +255,24 @@
                        :fillcolor (get-in categories [category :color])}
                       (get-in categories [category :node-attrs])
                       (:node-attrs kind-def))])
-     :edges (for [{:keys [id class from to field cardinality]} (render/graph-edges schema)
+             (for [{:keys [id kind label doc instance]} instances]
+               [id
+                {:URL (if instance
+                        (str (kind-url kind) "#" (render/instance-anchor (:id instance)))
+                        (kind-url kind))
+                 :id id
+                 :class (if instance "instance" "instance more")
+                 :label (wrap-label label label-wrap)
+                 :tooltip (or doc label)
+                 :shape "plain" :style "solid"
+                 :fontsize 10
+                 :fontcolor (if instance "#5b2c6f" "#888888")}]))
+     :edges (concat
+             (for [{:keys [id edge-id kind]} instances]
+               ;; Instance-of edges, dotted purple, laid out kind-first so instances hang below their kind
+               [(clean kind) id {:id edge-id :class "inst" :style "dotted" :color "#a569bd"
+                                 :dir "back" :arrowtail "odot" :arrowsize 0.6}])
+             (for [{:keys [id class from to field cardinality]} (render/graph-edges schema)
                   :when (and (contains? kinds from) (contains? kinds to))]
               (if (= class "rel")
                 [(clean from)
@@ -259,7 +292,7 @@
                   [(clean from)
                    (clean to)
                    {:id id :class class
-                    :style "dashed" :arrowhead "empty" :color "#4CAF50" :penwidth "2.0"}])))}))
+                    :style "dashed" :arrowhead "empty" :color "#4CAF50" :penwidth "2.0"}]))))}))
 
 (defn- dot-attrs
   [m]

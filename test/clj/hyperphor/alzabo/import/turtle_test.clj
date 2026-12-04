@@ -36,3 +36,25 @@
 
 (deftest test-valid
   (is (schema/validate-schema schema)))
+
+(deftest test-annotations
+  (let [place (get-in schema [:kinds :Place])]
+    (is (= "A location on the earth." (:doc place)) "skos:definition is preferred for :doc")
+    (is (= {:rdfs/comment "Includes cities and regions."
+            :skos/scopeNote ["Modern names are altLabels." "Not heavenly places."]
+            :rdfs/seeAlso "http://www.geonames.org/"}
+           (:annotations place))))
+  (is (nil? (get-in schema [:kinds :Person :annotations])) "the statement used as :doc is not repeated"))
+
+(deftest test-instances
+  (let [insts #(set (map :id (get-in schema [:kinds % :instances])))]
+    (is (= #{:Moses} (insts :Prophet)))
+    (is (= #{:Amram} (insts :Person)) "an instance is listed under its most specific class only")
+    (is (= #{:Jerusalem} (insts :Place)))
+    (is (= #{:Exodus} (insts :Book))))
+  (is (= {:id :Moses :label "Moses" :doc "Led the Exodus."
+          :values {:father :Amram :mentionedIn :Exodus}}
+         (first (get-in schema [:kinds :Prophet :instances]))))
+  (is (= {:name "Jerusalem" :latitude "31.77"}
+         (:values (first (get-in schema [:kinds :Place :instances])))))
+  (is (every? empty? (map :instances (vals (:kinds (sut/ttl->schema "test/resources/turtle/bible-mini.ttl" :instances? false)))))))

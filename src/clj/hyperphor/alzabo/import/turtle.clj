@@ -1,5 +1,6 @@
 (ns hyperphor.alzabo.import.turtle
-  (:require [hyperphor.multitool.cljcore :as ju]
+  (:require [clojure.string :as str]
+            [hyperphor.multitool.cljcore :as ju]
             [hyperphor.alzabo.schema :as schema])
   (:import [org.apache.jena.rdf.model Model Resource RDFNode Statement]
            [org.apache.jena.riot RDFDataMgr]
@@ -12,7 +13,10 @@
 ;;;   rdf:Property / owl:*Property     -> field on each rdfs:domain class (incl. owl:unionOf); no domain -> dropped
 ;;;   rdfs:range                       -> xsd primitive, or a kind; classes not defined here -> :string
 ;;;   owl:FunctionalProperty           -> :cardinality :one, otherwise :many (RDF properties are multi-valued)
-;;;   rdfs:comment (else rdfs:label)   -> :doc
+;;;   skos:definition, else rdfs:comment, else rdfs:label -> :doc
+;;;   other literal-valued statements on a class, and annotation-property values -> :annotations
+;;;   a resource typed with a class here (not itself a class or property) -> an instance of its most
+;;;     specific such class, under :instances; its other statements -> :values
 
 (defn- local-name
   [^Resource r]
@@ -53,12 +57,27 @@
               [n]))
           nodes))
 
+(def ^:private skos "http://www.w3.org/2004/02/skos/core#")
+
+(defn- prop
+  [^Model model uri]
+  (.createProperty model uri))
+
+(defn- doc-statement
+  "The statement supplying `subject`'s doc: its first skos:definition, else rdfs:comment, else rdfs:label literal."
+  [^Model model subject]
+  (first (for [p [(prop model (str skos "definition")) RDFS/comment RDFS/label]
+               ^Statement st (iterator-seq (.listProperties ^Resource subject ^org.apache.jena.rdf.model.Property p))
+               :when (.isLiteral (.getObject st))]
+           st)))
+
+(defn- lexical
+  [^RDFNode lit]
+  (.getLexicalForm (.asLiteral lit)))
+
 (defn- doc
   [model subject]
-  (when-let [lit (first (filter #(.isLiteral ^RDFNode %)
-                                (concat (objects model subject RDFS/comment)
-                                        (objects model subject RDFS/label))))]
-    (.getLexicalForm (.asLiteral ^RDFNode lit))))
+  (some-> (doc-statement model subject) .getObject lexical))
 
 (def ^:private xsd-primitives
   (merge
@@ -103,15 +122,140 @@
              :cardinality (if functional? :one :many)}
       (doc model prop) (assoc :doc (doc model prop)))))
 
+(defn- qname-key
+  "Keyword for property `p`: :prefix/localName when the model has a prefix for its namespace, else :localName."
+  [^Model model ^Resource p]
+  (if-let [qn (.qnameFor model (.getURI p))]
+    (let [[pre local] (str/split qn #":" 2)]
+      (if (seq pre) (keyword pre local) (keyword local)))
+    (->key p)))
+
+(defn- collect
+  "{key value-or-vector}, sorted values made a vector only when there are several."
+  [pairs]
+  (into (sorted-map)
+        (for [[k vs] (group-by first pairs)
+              :let [vs (sort (distinct (map second vs)))]]
+          [k (if (= 1 (count vs)) (first vs) (vec vs))])))
+
+(def ^:private structural
+  "Properties that the importer turns into structure, or that say nothing worth showing as an annotation."
+  #{(.getURI RDF/type) (.getURI RDFS/subClassOf) (.getURI RDFS/domain) (.getURI RDFS/range)
+    (.getURI OWL/equivalentClass) (.getURI OWL/disjointWith) (.getURI OWL/unionOf)
+    (.getURI OWL/intersectionOf) (.getURI OWL/complementOf) (.getURI OWL/oneOf)})
+
+(defn- annotation-properties
+  [model]
+  (set (named (subjects-of-type model OWL/AnnotationProperty))))
+
+(def ^:private annotation-namespaces
+  #{skos (RDFS/getURI) "http://purl.org/dc/terms/" "http://purl.org/dc/elements/1.1/"})
+
+(defn- annotation-property?
+  [ann-props ^Resource p]
+  (or (contains? ann-props p)
+      (contains? annotation-namespaces (.getNameSpace p))))
+
+(defn- annotations
+  "Descriptive statements about class `c` other than its doc: every literal value, and the resources that
+  annotation properties (declared, or from rdfs, skos or dc) point at, as prefixed names or URIs."
+  [^Model model ann-props ^Resource c]
+  (let [doc-st (doc-statement model c)]
+    (collect
+     (for [^Statement st (iterator-seq (.listProperties c))
+           :let [p (.getPredicate st) o (.getObject st)]
+           :when (and (not= st doc-st)
+                      (not (contains? structural (.getURI p)))
+                      (or (.isLiteral o)
+                          (and (.isURIResource o) (annotation-property? ann-props p))))]
+       [(qname-key model p)
+        (if (.isLiteral o)
+          (lexical o)
+          (or (.qnameFor model (.getURI (.asResource o))) (.getURI (.asResource o))))]))))
+
+;;; Instances
+
+(defn- ancestors-of
+  "Classes in `class-set` that `c` is a strict subclass of."
+  [model class-set c]
+  (loop [todo [c] seen #{}]
+    (if-let [[x & more] (seq todo)]
+      (let [ps (->> (objects model x RDFS/subClassOf) named (filter class-set) (remove seen))]
+        (recur (concat more ps) (into seen ps)))
+      (disj seen c))))
+
+(defn- most-specific
+  "Those of `types` that are not ancestors of another of them."
+  [model class-set types]
+  (let [ancestors (into #{} (mapcat #(ancestors-of model class-set %)) types)]
+    (remove ancestors types)))
+
+(defn- instance-resources
+  "[resource [class...]] for each resource typed with a class in `class-set`, except classes and properties."
+  [model class-set excluded]
+  (->> (iterator-seq (.listStatements ^Model model nil RDF/type ^RDFNode (identity nil)))
+       (filter #(contains? class-set (.getObject ^Statement %)))
+       (map #(.getSubject ^Statement %))
+       named
+       distinct
+       (remove excluded)
+       (map (fn [r] [r (->> (objects model r RDF/type) named (filter class-set) distinct
+                            (most-specific model class-set))]))))
+
+(defn- instance-def
+  "Instance map for resource `r`: :id, :doc, :label (rdfs:label or skos:prefLabel, if not its doc), :values.
+  `id-of` gives the id of an instance resource, `referents` the resources that are kinds or instances."
+  [^Model model referents id-of ^Resource r]
+  (let [doc-st (doc-statement model r)
+        label-st (first (for [p [RDFS/label (prop model (str skos "prefLabel"))]
+                              ^Statement st (iterator-seq (.listProperties r ^org.apache.jena.rdf.model.Property p))
+                              :when (and (.isLiteral (.getObject st)) (not= st doc-st))]
+                          st))
+        values (collect
+                (for [^Statement st (iterator-seq (.listProperties r))
+                      :let [p (.getPredicate st) o (.getObject st)]
+                      :when (and (not (contains? (set [doc-st label-st]) st))
+                                 (not= (.getURI p) (.getURI RDF/type))
+                                 (not (.isAnon o)))]
+                  [(qname-key model p)
+                   (cond (.isLiteral o) (lexical o)
+                         (contains? referents o) (id-of o)
+                         :else (let [u (.getURI (.asResource o))] (or (.qnameFor model u) u)))]))]
+    (cond-> {:id (id-of r)}
+      label-st (assoc :label (lexical (.getObject ^Statement label-st)))
+      doc-st (assoc :doc (lexical (.getObject ^Statement doc-st)))
+      (seq values) (assoc :values values))))
+
+(defn- add-instances
+  "Put each instance in the :instances of its most specific classes."
+  [kinds model class-set excluded]
+  (let [found (instance-resources model class-set excluded)
+        referents (into class-set (map first) found)
+        ;; Instances sharing a local name (across namespaces) are told apart by prefix: :viz/column, :lex/column
+        clashing (set (for [[_ rs] (group-by (comp ->key first) found) :when (> (count rs) 1)
+                            [r _] rs]
+                        r))
+        id-of (fn [^Resource r]
+                (cond (contains? class-set r) (->key r)
+                      (contains? clashing r) (qname-key model r)
+                      :else (->key r)))]
+    (reduce (fn [kinds [r types]]
+              (let [inst (instance-def model referents id-of r)]
+                (reduce #(update-in %1 [(->key %2) :instances] (fnil conj []) inst) kinds types)))
+            kinds
+            (sort-by #(.getURI ^Resource (first %)) found))))
+
 (defn- ontology-title
   [model]
   (some #(doc model %) (subjects-of-type model OWL/Ontology)))
 
 (defn model->schema
-  "Convert a Jena Model holding an RDFS/OWL ontology into an Alzabo schema map."
-  [^Model model]
+  "Convert a Jena Model holding an RDFS/OWL ontology into an Alzabo schema map.
+  Options: :instances? (default true) imports the resources typed with its classes as kind :instances."
+  [^Model model & {:keys [instances?] :or {instances? true}}]
   (let [classes (classes model)
         class-set (set classes)         ;Jena Resources compare by URI
+        ann-props (annotation-properties model)
         _ (doseq [[k cs] (group-by ->key classes) :when (> (count cs) 1)]
             (prn :local-name-collision k (map #(.getURI ^Resource %) cs)))
         kinds (into {}
@@ -126,6 +270,7 @@
                                              vec)]]
                       [k (cond-> {:fields {} :uri (.getURI ^Resource c)}
                            (doc model c) (assoc :doc (doc model c))
+                           (seq (annotations model ann-props c)) (assoc :annotations (annotations model ann-props c))
                            (seq parents) (assoc :extends (if (= 1 (count parents)) (first parents) parents)))]))
         kinds (reduce (fn [kinds prop]
                         (let [field (property-field model prop class-set)
@@ -138,15 +283,20 @@
                           (reduce #(assoc-in %1 [%2 :fields (->key prop)] field) kinds domains)))
                       kinds
                       (properties model))
+        kinds (if instances?
+                (add-instances kinds model class-set
+                               (into class-set (concat (properties model) (annotation-properties model)
+                                                       (subjects-of-type model OWL/Ontology))))
+                kinds)
         title (ontology-title model)]
     (cond-> {:version "1.0" :kinds kinds}
       title (assoc :title title))))
 
 (defn ttl->schema
-  "Read an ontology file (Turtle, or any RDF syntax Jena recognizes by extension) into an Alzabo schema."
-  [file]
-  (-> (RDFDataMgr/loadModel (str file))
-      model->schema
+  "Read an ontology file (Turtle, or any RDF syntax Jena recognizes by extension) into an Alzabo schema.
+  Takes the options of model->schema."
+  [file & opts]
+  (-> (apply model->schema (RDFDataMgr/loadModel (str file)) opts)
       schema/validate-schema))
 
 ;;; Convert ontology file to Alzabo schema file

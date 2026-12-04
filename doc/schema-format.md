@@ -11,6 +11,8 @@ Schemas are represented as EDN maps. See [an example](test/resources/schema/raws
 
 A kind definition is a map with attributes:
 - `:group` (optional) the name of the group the kind belongs to
+- `:annotations` (optional) descriptive metadata beyond `:doc`, a map of arbitrary keywords to a string or vector of strings (importers use `:prefix/localName`, e.g. `:skos/scopeNote`); shown on the kind page and searchable
+- `:instances` (optional) named instances of the kind (e.g. OWL individuals): a sequence of keywords, strings, or maps `{:id :label :doc :values}`, where `:values` maps property keywords to a value or vector of values (a keyword value naming another instance or kind links to it). List an instance under its most specific kind only
 - `:fields`: a map of field names (keywords) to field definitions
 - `:description` a string
 
@@ -36,3 +38,16 @@ group's parents from other groups drawn as dashed grey nodes, plus an `index.htm
 and the links between them. Search, kind pages and links still cover every kind: a link to a kind in another
 group goes to that group's page, with the kind selected. `:section` headings the group in the nav and overview,
 and `:order` sorts groups (a map's own key order is not reliable beyond a few entries).
+
+### Annotations and instances
+
+A kind page shows the kind's `:annotations` and a table of its `:instances` (collapsed when there are more than 15),
+and the index lists each kind's instances collapsed under it. The graph draws up to `:max-instances` (default 15)
+of each kind's instances as small unboxed labels hung below it on dotted purple edges, the rest summed up in one
+"… N more" node; set `:render {:instances? false}` to leave them out. Search finds instances by id, label and doc,
+and kinds by their annotation text.
+
+The Turtle importer (`hyperphor.alzabo.import.turtle`) takes a class's doc from `skos:definition`, else `rdfs:comment`,
+else `rdfs:label`, puts its other literal-valued statements and annotation-property values in `:annotations`, and
+makes each resource typed with one of the ontology's classes an instance of the most specific of them
+(`:instances? false` to skip). The OWL functional-syntax importer does the same with `ClassAssertion` axioms.

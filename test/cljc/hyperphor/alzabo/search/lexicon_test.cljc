@@ -47,3 +47,16 @@
   (let [d (lex/merged-dict {:kinds (merge (into {} (for [i (range 25)] [(keyword (str "Allocation" i "Planning")) {:fields {}}]))
                                           {:PlanningLobe {:fields {}}})})]
     (is (= '(kind :PlanningLobe) (first (lex/lookup "planning" d))))))
+
+(def instance-schema
+  {:kinds {:Planet {:fields {}
+                    :annotations {:skos/scopeNote "Excludes asteroids"}
+                    :instances [:Mercury {:id :Earth :label "Terra" :doc "The blue one"}]}
+           :Mercurial {:fields {}}}})
+
+(deftest instances-are-searchable
+  (let [dict (lex/merged-dict instance-schema)]
+    (is (= '[(kind :Mercurial) (instance :Planet :Mercury)] (lex/lookup "mercur" dict)) "kinds rank before instances")
+    (is (= '[(instance :Planet :Earth)] (lex/lookup "terra" dict)))
+    (is (= '[(instance :Planet :Earth)] (lex/lookup "blue" dict)))
+    (is (= '[(kind :Planet)] (lex/lookup "asteroid" dict)) "annotation text finds the kind")))

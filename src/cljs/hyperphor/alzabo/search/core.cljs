@@ -4,6 +4,7 @@
             [cljs.reader :as reader]
             [goog.object :as gobj]
             [hyperphor.alzabo.render :as render]
+            [hyperphor.alzabo.schema :as schema]
             [hyperphor.alzabo.search.graph :as graph]
             [hyperphor.alzabo.search.lexicon :as lex]))
 
@@ -171,6 +172,11 @@
           (kind-link (first params))
           [:div.doc (highlight-name (get-in @(rf/subscribe [:schema]) [:kinds (first params) :fields (second params) :doc]) user-string)]]
     enum [:div "Enumeration " (kind-link (first params) (highlight-name (name (first params)) user-string))]
+    instance (let [[kind id] params
+                   inst (some #(when (= id (:id %)) %) (schema/instances @(rf/subscribe [:schema]) kind))]
+               [:div "Instance " (highlight-name (schema/instance-name inst) user-string) " of kind "
+                (kind-link kind)
+                (when-let [doc (:doc inst)] [:div.doc (highlight-name doc user-string)])])
     enum-value [:div "Value "
                 (highlight-name (name (second params)) user-string)
                 " (" (highlight-name (str (nth params 2)) user-string)
@@ -273,9 +279,20 @@
     (reagent/render [detail-pane] (graph/by-id "az-detail"))
     (route!)))
 
+(defn- reveal-hash-target!
+  "On a static kind page, open the collapsed instance list holding the row the location hash names, and scroll to it."
+  []
+  (let [h (subs (.-hash js/location) 1)
+        el (when (seq h) (.getElementById js/document (js/decodeURIComponent h)))]
+    (when-let [details (and el (.closest el "details"))]
+      (set! (.-open details) true)
+      (.scrollIntoView el))))
+
 (defn ^:export run
   []
   (rf/dispatch-sync [:initialize])
   (reagent/render [ui] (graph/by-id "app"))
-  (when (single-page?)
-    (install-index!)))
+  (if (single-page?)
+    (install-index!)
+    (do (reveal-hash-target!)
+        (.addEventListener js/window "hashchange" reveal-hash-target!))))

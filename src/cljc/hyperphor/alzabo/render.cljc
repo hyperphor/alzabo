@@ -35,17 +35,57 @@
          parent (schema/get-parents schema kind)]
      {:id (isa-id kind parent) :class "isa" :from kind :to parent})))
 
+;;; Instance nodes: each kind's named instances drawn beside it, at most :max-instances of them, the rest
+;;; summed up in one "more" node. Render options :instances? (default true) and :max-instances (default 15).
+
+(def default-max-instances 15)
+
+(defn instance-node-id [kind i] (str "i__" (name kind) "__" i))
+(defn instance-edge-id [kind i] (str "inst__" (name kind) "__" i))
+
+(defn instance-node-kind
+  "The kind an instance node id (see instance-node-id) belongs to."
+  [id]
+  (some-> (re-matches #"i__(.*)__(?:\d+|more)" id) second keyword))
+
+(defn graph-instances
+  "Instance nodes of `schema`'s graph, as maps of :id :edge-id :kind :label :doc (:instance, unless it is a
+  \"more\" node), for each kind with instances; none if the schema's :render has :instances? false."
+  [{:keys [kinds render] :as schema}]
+  (let [{:keys [instances? max-instances] :or {instances? true max-instances default-max-instances}} render]
+    (when instances?
+      (for [[kind {:keys [ghost?]}] kinds
+            :when (not ghost?)
+            :let [insts (schema/instances schema kind)
+                  shown (take max-instances insts)
+                  more (- (count insts) (count shown))]
+            node (concat (map-indexed (fn [i inst]
+                                        {:id (instance-node-id kind i) :edge-id (instance-edge-id kind i)
+                                         :kind kind :instance inst
+                                         :label (schema/instance-name inst) :doc (:doc inst)})
+                                      shown)
+                         (when (pos? more)
+                           [{:id (instance-node-id kind "more") :edge-id (instance-edge-id kind "more")
+                             :kind kind :label (str "… " more " more")
+                             :doc (str more " more instances of " (name kind))}]))]
+        node))))
+
 (defn adjacency
-  "{kind {:kinds #{neighbor...} :edges #{edge-id...}}} over `graph-edges`."
+  "{kind {:kinds #{neighbor...} :edges #{element-id...}}} over `graph-edges`; a kind's :edges also hold the
+  ids of its instance nodes and their edges, so they light up with it."
   [schema]
   (let [add (fn [m k other id]
               (-> m
                   (update-in [k :kinds] (fnil conj #{}) other)
-                  (update-in [k :edges] (fnil conj #{}) id)))]
-    (reduce (fn [acc {:keys [id from to]}]
-              (-> acc (add from to id) (add to from id)))
-            {}
-            (graph-edges schema))))
+                  (update-in [k :edges] (fnil conj #{}) id)))
+        kind-adjacency (reduce (fn [acc {:keys [id from to]}]
+                                 (-> acc (add from to id) (add to from id)))
+                               {}
+                               (graph-edges schema))]
+    (reduce (fn [acc {:keys [id edge-id kind]}]
+              (update-in acc [kind :edges] (fnil into #{}) [id edge-id]))
+            kind-adjacency
+            (graph-instances schema))))
 
 ;;; Rendering. `ctx` is {:schema :href (fn [kind-or-enum] url) :index-href url}.
 
@@ -129,9 +169,82 @@
     [:div.az-group [:b "Group: "]
      [:a {:href ((or group-href #(str (name %) ".html")) g)} (group-label schema g)]]))
 
+(defn- key-text
+  "Annotation or instance-value key as written in the ontology: prefix:localName."
+  [k]
+  (if (and (keyword? k) (namespace k)) (str (namespace k) ":" (name k)) (txt k)))
+
+(defn- values-list
+  "Hiccup for a value or vector of values, separated by `sep`."
+  [sep render v]
+  (into [:span] (interpose sep (map render (if (vector? v) v [v])))))
+
+(defn- annotations-table
+  [annotations]
+  (when (seq annotations)
+    [:table.table.table-sm.az-annotations
+     (into [:tbody]
+           (for [[k v] (sort-by (comp key-text key) annotations)]
+             [:tr [:th.nowrap (key-text k)]
+              [:td (values-list [:br] #(into [:span] (linkify %)) v)]]))]))
+
+(defn- id-text
+  "An instance id as text, keeping a keyword's namespace (viz/column)."
+  [id]
+  (if (keyword? id) (subs (str id) 1) (str id)))
+
+(defn instance-anchor
+  "Element id of an instance's row on its kind's page."
+  [id]
+  (str "i-" (id-text id)))
+
+(defn instance-link
+  "Link to instance `id`: its row on its kind's page (with :instance-href in ctx), else the kind page."
+  [{:keys [schema href instance-href]} id]
+  (let [kind (get (schema/instance-index schema) id)]
+    [:a.az-instance-ref {:href (if instance-href (instance-href kind id) (href kind))
+                         :title (str "instance of " (name kind))}
+     (id-text id)]))
+
+(defn- instance-value
+  "A value of an instance: a link if it is a keyword naming a kind or instance, else text."
+  [{:keys [schema] :as ctx} v]
+  (cond (not (keyword? v)) (into [:span] (linkify (str v)))
+        (get-in schema [:kinds v]) (kind-link ctx v)
+        (get (schema/instance-index schema) v) (instance-link ctx v)
+        :else (txt v)))
+
+(def ^:private instances-open-max
+  "More instances than this are listed collapsed."
+  default-max-instances)
+
+(defn instances-table
+  [ctx instances]
+  [:table.table.table-sm.az-instances
+   [:thead [:tr [:th "instance"] [:th "doc"] [:th "values"]]]
+   (into [:tbody]
+         (for [{:keys [id doc values] :as inst} instances]
+           [:tr {:id (instance-anchor id)}
+            [:td.nowrap [:b (schema/instance-name inst)]
+             (when (:label inst) [:div.az-instance-id (id-text id)])]
+            [:td (into [:span] (linkify doc))]
+            [:td (for [[k v] (sort-by (comp key-text key) values)]
+                   [:div.az-instance-value [:span.az-key (key-text k)] " "
+                    (values-list ", " #(instance-value ctx %) v)])]]))])
+
+(defn- instances-section
+  [{:keys [schema] :as ctx} kind]
+  (let [insts (schema/instances schema kind)
+        n (count insts)]
+    (when (pos? n)
+      (list [:h3 "Instances " [:span.az-count n]]
+            (if (> n instances-open-max)
+              [:details [:summary (str "Show all " n)] (instances-table ctx insts)]
+              (instances-table ctx insts))))))
+
 (defn kind-page
   [{:keys [schema] :as ctx} kind]
-  (let [{:keys [unique-id label doc icon]} (get-in schema [:kinds kind])
+  (let [{:keys [unique-id label doc icon annotations]} (get-in schema [:kinds kind])
         parents (schema/get-parents schema kind)
         inherited (schema/inherited-fields schema kind)
         all-fields (schema/all-fields schema kind)]
@@ -143,6 +256,8 @@
        (-> [:div.az-extends [:b "Extends: "]]
            (into (interpose ", " (map #(kind-link ctx %) parents)))))
      (group-line ctx kind)
+     (when (seq annotations)
+       (list [:h3 "Annotations"] (annotations-table annotations)))
      [:h3 "Fields"]
      (field-table ctx kind-columns
                   (for [[field props] all-fields]
@@ -151,6 +266,7 @@
                              props)]))
      [:h3 "Inverse Relations"]
      (field-table ctx inverse-columns (get (schema/inverse-fields schema) kind))
+     (instances-section ctx kind)
      (when unique-id [:div [:b "Unique ID"] ": " (txt unique-id)])
      (when label [:div [:b "Label"] ": " (txt label)])]))
 

@@ -149,3 +149,47 @@
       (testing "kind pages name their group and link back to its page"
         (is (re-find #"Group: </b><a href=\"a.html\">Group A" widget))
         (is (re-find #"href=\"a.html\">← schema" widget))))))
+
+;;; Annotations and named instances
+(deftest test-annotations-and-instances
+  (let [schema {:title "t" :version "1"
+                :kinds {:Planet {:doc "A planet."
+                                 :annotations {:skos/scopeNote ["Not dwarf planets." "See https://iau.org/x"]
+                                               :dc/source "IAU"}
+                                 :fields {}
+                                 :instances [:Mercury
+                                             {:id :Earth :label "Earth" :doc "Home."
+                                              :values {:orbits :Sun :moons ["Moon"] :neighbor :Mercury}}]}
+                        :Star {:fields {} :instances (vec (for [i (range 20)] (keyword (str "star" i))))}
+                        :Sun-like {:fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html (assoc-in schema [:kinds :Star :instances 0] :Sun) output-path)
+    (let [planet (slurp (str output-path "Planet.html"))
+          star (slurp (str output-path "Star.html"))
+          index (slurp (str output-path "index.html"))]
+      (testing "kind page shows annotations, with URLs linked"
+        (is (re-find #"<th class=\"nowrap\">skos:scopeNote</th><td><span><span>Not dwarf planets.</span><br><span>See <a href=\"https://iau.org/x\">" planet))
+        (is (s/includes? planet "dc:source")))
+      (testing "kind page lists instances; values naming instances or kinds are links"
+        (is (re-find #"<tr id=\"i-Earth\">" planet))
+        (is (re-find #"<tr id=\"i-Mercury\">" planet))
+        (is (re-find #"<a class=\"az-instance-ref\" href=\"Star.html#i-Sun\"[^>]*>Sun</a>" planet))
+        (is (re-find #"<a class=\"az-instance-ref\" href=\"Planet.html#i-Mercury\"" planet))
+        (is (not (re-find #"<details>" planet)) "a few instances are listed open")
+        (is (re-find #"<details><summary>Show all 20</summary>" star) "many are collapsed"))
+      (testing "index lists instances under their kind, collapsed"
+        (is (re-find #"<details class=\"az-instance-list\"><summary>2 instances</summary>Mercury, Earth</details>" index)))
+      (testing "graph draws instance nodes, capped with a 'more' node"
+        (is (re-find #"<g id=\"i__Planet__1\" class=\"node instance\"" index))
+        (is (re-find #"<g id=\"inst__Planet__1\" class=\"edge inst\"" index))
+        (is (re-find #"<g id=\"i__Star__14\" class=\"node instance\"" index))
+        (is (not (re-find #"i__Star__15\"" index)))
+        (is (re-find #"<g id=\"i__Star__more\" class=\"node instance more\"" index))
+        (is (s/includes? index "… 5 more")))
+      (is (= #{"i__Planet__0" "inst__Planet__0" "i__Planet__1" "inst__Planet__1"}
+             (:edges (get (render/adjacency schema) :Planet)))
+          "a kind's instance nodes light up with it"))
+    (testing ":instances? false leaves them out of the graph"
+      (schema->html (assoc-in schema [:render :instances?] false) output-path)
+      (is (not (s/includes? (slurp (str output-path "index.html")) "i__Planet__0"))))
+    (is (schema/validate-schema schema))))
