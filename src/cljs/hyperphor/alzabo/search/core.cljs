@@ -257,11 +257,16 @@
       (graph/install-pan-zoom! svg)
       (.addEventListener svg "mouseover" #(hover! (graph/element-kind (.-target %))))
       (.addEventListener svg "mouseleave" #(hover! nil))
+      ;; A click on a node selects its kind; anywhere else (background, edges) clears the selection, undimming
+      ;; the graph. A drag-pan never gets here (see graph/install-pan-zoom!).
       (.addEventListener svg "click"
                          (fn [e]
-                           (when-let [kind (and (plain-click? e) (graph/element-kind (.-target e)))]
-                             (.preventDefault e)
-                             (navigate! @(rf/subscribe [:schema]) kind)))))
+                           (when (plain-click? e)
+                             (if-let [kind (graph/element-kind (.-target e))]
+                               (do (.preventDefault e)
+                                   (navigate! @(rf/subscribe [:schema]) kind))
+                               (when (seq (.-hash js/location))
+                                 (set! (.-hash js/location) "")))))))
     (graph/install-side-toggle!)
     (when lists
       (.addEventListener lists "mouseover"
