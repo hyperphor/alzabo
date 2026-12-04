@@ -10,6 +10,8 @@
 ;;; Requires org.apache.jena/jena-arq on the classpath (a :provided dependency of alzabo).
 ;;; Mapping:
 ;;;   rdfs:Class / owl:Class           -> kind; rdfs:subClassOf (to classes defined here) -> :extends
+;;;                                       kind key is the local name, or prefix.LocalName (:sem.Test) when
+;;;                                       classes in different namespaces share it
 ;;;   rdf:Property / owl:*Property     -> field on each rdfs:domain class (incl. owl:unionOf); no domain -> dropped
 ;;;   rdfs:range                       -> xsd primitive, or a kind; classes not defined here -> :string
 ;;;   owl:FunctionalProperty           -> :cardinality :one, otherwise :many (RDF properties are multi-valued)
@@ -91,9 +93,9 @@
    {"boolean" :boolean}))
 
 (defn- range-type
-  [^Resource r class-set]
+  [^Resource r class-keys]
   (cond (.startsWith (.getURI r) XSD/NS) (get xsd-primitives (local-name r) :string)
-        (contains? class-set r) (->key r)
+        (contains? class-keys r) (class-keys r)
         :else :string))
 
 (defn- classes
@@ -111,11 +113,11 @@
        distinct))
 
 (defn- property-field
-  [model ^Resource prop class-set]
+  [model ^Resource prop class-keys]
   (let [ranges (named (expand-unions model (objects model prop RDFS/range)))
         ;; Prefer a kind reference over a primitive when there are multiple ranges
-        type (or (some #(when (contains? class-set %) (->key %)) ranges)
-                 (some-> (first ranges) (range-type class-set))
+        type (or (some class-keys ranges)
+                 (some-> (first ranges) (range-type class-keys))
                  :string)
         functional? (.contains ^Model model prop RDF/type ^RDFNode OWL/FunctionalProperty)]
     (cond-> {:type type
@@ -129,6 +131,21 @@
     (let [[pre local] (str/split qn #":" 2)]
       (if (seq pre) (keyword pre local) (keyword local)))
     (->key p)))
+
+(defn- class-key-map
+  "{class kind-key}: the local name, or prefix.LocalName for classes whose local name another class shares
+  (keys of the form the grouped Merlyn build uses, e.g. :core.Test and :sem.Test). A class in the default
+  (empty-prefix) namespace keeps its plain name."
+  [^Model model classes]
+  (let [shared (set (for [[n cs] (group-by local-name classes) :when (> (count cs) 1)] n))]
+    (into {} (for [^Resource c classes
+                   :let [n (local-name c)
+                         qn (when (shared n) (.qnameFor model (.getURI c)))
+                         pre (some-> qn (str/split #":" 2) first)]]
+               [c (cond (not (shared n)) (->key c)
+                        (seq pre) (keyword (str pre "." n))
+                        (some? pre) (->key c)
+                        :else (do (prn :local-name-collision-without-prefix (.getURI c)) (->key c)))]))))
 
 (defn- collect
   "{key value-or-vector}, sorted values made a vector only when there are several."
@@ -228,20 +245,20 @@
 
 (defn- add-instances
   "Put each instance in the :instances of its most specific classes."
-  [kinds model class-set excluded]
-  (let [found (instance-resources model class-set excluded)
-        referents (into class-set (map first) found)
+  [kinds model class-keys excluded]
+  (let [found (instance-resources model class-keys excluded)
+        referents (into (set (keys class-keys)) (map first) found)
         ;; Instances sharing a local name (across namespaces) are told apart by prefix: :viz/column, :lex/column
         clashing (set (for [[_ rs] (group-by (comp ->key first) found) :when (> (count rs) 1)
                             [r _] rs]
                         r))
         id-of (fn [^Resource r]
-                (cond (contains? class-set r) (->key r)
+                (cond (contains? class-keys r) (class-keys r)
                       (contains? clashing r) (qname-key model r)
                       :else (->key r)))]
     (reduce (fn [kinds [r types]]
               (let [inst (instance-def model referents id-of r)]
-                (reduce #(update-in %1 [(->key %2) :instances] (fnil conj []) inst) kinds types)))
+                (reduce #(update-in %1 [(class-keys %2) :instances] (fnil conj []) inst) kinds types)))
             kinds
             (sort-by #(.getURI ^Resource (first %)) found))))
 
@@ -254,17 +271,14 @@
   Options: :instances? (default true) imports the resources typed with its classes as kind :instances."
   [^Model model & {:keys [instances?] :or {instances? true}}]
   (let [classes (classes model)
-        class-set (set classes)         ;Jena Resources compare by URI
+        class-keys (class-key-map model classes) ;Jena Resources compare by URI
         ann-props (annotation-properties model)
-        _ (doseq [[k cs] (group-by ->key classes) :when (> (count cs) 1)]
-            (prn :local-name-collision k (map #(.getURI ^Resource %) cs)))
         kinds (into {}
                     (for [c classes
-                          :let [k (->key c)
+                          :let [k (class-keys c)
                                 parents (->> (objects model c RDFS/subClassOf)
                                              named
-                                             (filter class-set)
-                                             (map ->key)
+                                             (keep class-keys)
                                              (remove #{k})
                                              distinct
                                              vec)]]
@@ -273,19 +287,18 @@
                            (seq (annotations model ann-props c)) (assoc :annotations (annotations model ann-props c))
                            (seq parents) (assoc :extends (if (= 1 (count parents)) (first parents) parents)))]))
         kinds (reduce (fn [kinds prop]
-                        (let [field (property-field model prop class-set)
+                        (let [field (property-field model prop class-keys)
                               domains (->> (objects model prop RDFS/domain)
                                            (expand-unions model)
                                            named
-                                           (filter class-set)
-                                           (map ->key)
+                                           (keep class-keys)
                                            distinct)]
                           (reduce #(assoc-in %1 [%2 :fields (->key prop)] field) kinds domains)))
                       kinds
                       (properties model))
         kinds (if instances?
-                (add-instances kinds model class-set
-                               (into class-set (concat (properties model) (annotation-properties model)
+                (add-instances kinds model class-keys
+                               (into (set (keys class-keys)) (concat (properties model) (annotation-properties model)
                                                        (subjects-of-type model OWL/Ontology))))
                 kinds)
         title (ontology-title model)]

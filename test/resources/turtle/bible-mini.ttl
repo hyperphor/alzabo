@@ -5,6 +5,7 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 @prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix ex2:  <http://example.org/other#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 <http://example.org/bible> a owl:Ontology ;
@@ -82,3 +83,17 @@
     :latitude "31.77"^^xsd:decimal .
 
 :Exodus a :Book .
+
+# A class sharing a local name with :Person, in another namespace
+ex2:Person a owl:Class ;
+    rdfs:subClassOf :Thing ;
+    rdfs:comment "A person in another vocabulary." .
+
+ex2:Scribe a owl:Class ;
+    rdfs:subClassOf ex2:Person .
+
+:copiedBy a owl:ObjectProperty ;
+    rdfs:domain :Book ;
+    rdfs:range ex2:Person .
+
+:Baruch a ex2:Scribe .

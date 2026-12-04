@@ -6,7 +6,7 @@
 (def schema (sut/ttl->schema "test/resources/turtle/bible-mini.ttl"))
 
 (deftest test-kinds
-  (is (= #{:Thing :Person :Prophet :Place :Event :Book} (set (keys (:kinds schema)))))
+  (is (= #{:Thing :Person :Prophet :Place :Event :Book :ex2.Person :Scribe} (set (keys (:kinds schema)))))
   (is (= "Bible mini ontology" (:title schema)))
   (is (= "A person mentioned in the text." (get-in schema [:kinds :Person :doc])))
   (is (= "http://example.org/bible#Person" (get-in schema [:kinds :Person :uri]))))
@@ -58,3 +58,12 @@
   (is (= {:name "Jerusalem" :latitude "31.77"}
          (:values (first (get-in schema [:kinds :Place :instances])))))
   (is (every? empty? (map :instances (vals (:kinds (sut/ttl->schema "test/resources/turtle/bible-mini.ttl" :instances? false)))))))
+
+(deftest test-local-name-clash
+  (testing "a class sharing a local name is keyed prefix.LocalName, and references follow"
+    (is (= "http://example.org/other#Person" (get-in schema [:kinds :ex2.Person :uri])))
+    (is (= "A person in another vocabulary." (get-in schema [:kinds :ex2.Person :doc])))
+    (is (= "http://example.org/bible#Person" (get-in schema [:kinds :Person :uri])) "the default namespace keeps the plain name")
+    (is (= :ex2.Person (get-in schema [:kinds :Scribe :extends])))
+    (is (= :ex2.Person (get-in schema [:kinds :Book :fields :copiedBy :type])))
+    (is (= [{:id :Baruch}] (get-in schema [:kinds :Scribe :instances])))))
