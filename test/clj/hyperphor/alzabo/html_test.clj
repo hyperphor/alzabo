@@ -150,6 +150,20 @@
         (is (re-find #"Group: </b><a href=\"a.html\">Group A" widget))
         (is (re-find #"href=\"a.html\">← schema" widget))))))
 
+(deftest test-overview-legend
+  (let [schema {:title "Grouped"
+                :categories {:default {:color "#111111"} :x {:label "Layer X" :color "#111111"}}
+                :groups {:a {:label "Group A" :order 0 :color "#111111"}
+                         :b {:label "Group B" :order 1 :color "#111111"}
+                         :c {:label "Group C" :order 2 :color "#222222"}}
+                :kinds {:A {:group :a :fields {}} :B {:group :b :fields {}} :C {:group :c :fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (let [index (slurp (str output-path "index.html"))
+          items (map second (re-seq #"legend-swatch[^>]*></span>([^<]*)</span>" index))]
+      (is (re-find #"id=\"az-overview-graph\"" index))
+      (is (= ["Layer X" "Group C"] items) "one swatch per color: a category's color by its label, else the groups'"))))
+
 ;;; Annotations and named instances
 (deftest test-annotations-and-instances
   (let [schema {:title "t" :version "1"

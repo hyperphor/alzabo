@@ -236,8 +236,23 @@ tr.az-center > * { background-color: #fad7a0; }
 .az-chip .az-count { opacity: .6; font-size: 11px; }
 .az-chip-all { font-weight: 700; }
 .az-group { margin: 6px 0; }
-.az-groups-index .az-overview { overflow: auto; margin: 10px 0 20px; border: 1px solid #ddd; border-radius: 4px; }
-.az-groups-index .az-overview svg { max-width: 100%; height: auto; }
+.az-groups-index .az-overview {
+  position: relative;            /* for .az-zoom */
+  height: 60vh;
+  min-height: 300px;
+  overflow: hidden;
+  margin: 10px 0 20px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+}
+#az-overview-graph {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  user-select: none;
+}
+#az-overview-graph.az-panning { cursor: grabbing; }
 .az-groups-index td.az-count { text-align: right; width: 4em; color: #666; }
 
 /* Annotations and named instances (kind :annotations, :instances) */

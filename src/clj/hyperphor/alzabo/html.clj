@@ -384,13 +384,14 @@
     svg))
 
 (defn- inline-svg
-  "`svg` (Graphviz output) made suitable for inlining: no prolog or comments, and sized by CSS via its viewBox."
-  [svg]
+  "`svg` (Graphviz output) made suitable for inlining, with element id `id` (default az-graph): no prolog or
+  comments, and sized by CSS via its viewBox."
+  [svg & [id]]
   (-> svg
       (s/replace #"(?s)<\?xml.*?\?>" "")
       (s/replace #"(?s)<!DOCTYPE.*?>" "")
       (s/replace #"(?s)<!--.*?-->" "")
-      (s/replace-first #"<svg width=\"[^\"]*\" height=\"[^\"]*\"" "<svg id=\"az-graph\"")
+      (s/replace-first #"<svg width=\"[^\"]*\" height=\"[^\"]*\"" (str "<svg id=\"" (or id "az-graph") "\""))
       s/trim))
 
 (defn- copy-resource
@@ -455,6 +456,30 @@
          :when (and gf gt (not= gf gt))]
      [gf gt])))
 
+(def ^:private overview-default-color "#a9cce3")
+
+(defn- overview-legend
+  "Color key for the graph of groups: one swatch per distinct group color, in group order. A color that a
+  category also has is labeled by that category (groups are typically colored by the layer they belong to),
+  otherwise by the labels of the groups that use it."
+  [schema]
+  (let [categories (:categories (with-graph-defaults schema))
+        by-color (group-by (fn [[_ g]] (or (:color g) overview-default-color)) (ordered-groups schema))
+        colors (distinct (map (fn [[_ g]] (or (:color g) overview-default-color)) (ordered-groups schema)))]
+    (when (> (count colors) 1)
+      [:div.legend
+       (for [color colors
+             :let [cats (filter #(= color (:color (val %))) categories)
+                   ;; the built-in :default category names a color only when no declared one has it
+                   cats (or (seq (remove (comp #{:default} key) cats)) cats)
+                   gs (by-color color)
+                   label (if (seq cats)
+                           (s/join ", " (map (fn [[c {:keys [label]}]] (or label (inflect/titleize (name c)))) cats))
+                           (s/join ", " (map (fn [[g {:keys [label]}]] (or label (name g))) gs)))]]
+         [:span.legend-item {:title (s/join ", " (map (fn [[g {:keys [label]}]] (or label (name g))) gs))}
+          [:span.legend-swatch {:style {:background color}}]
+          label])])))
+
 (def ^:private overview-max-edges
   "The overview draws only this many of the heaviest links between groups; all of them make a hairball."
   70)
@@ -472,17 +497,13 @@
                            (format "%s [label=%s URL=%s tooltip=%s fillcolor=%s];\n"
                                    (q (name g))
                                    (q (str (or label (name g)) "\n" (get counts g 0) " kinds"))
-                                   (q (group-url g)) (q (or doc "")) (q (or color "#a9cce3")))))
+                                   (q (group-url g)) (q (or doc "")) (q (or color overview-default-color)))))
                  (s/join (for [[[a b] n] (take overview-max-edges (sort-by (comp - val) (cross-group-edges schema)))]
                            (format "%s -> %s [penwidth=%.2f tooltip=%s];\n"
                                    (q (name a)) (q (name b))
                                    (+ 0.4 (Math/log10 (inc n))) (q (str n " links")))))
                  "}\n")]
-    (-> (graph/dot->format dot "svg")
-        (s/replace #"(?s)<\?xml.*?\?>" "")
-        (s/replace #"(?s)<!DOCTYPE.*?>" "")
-        (s/replace #"(?s)<!--.*?-->" "")
-        s/trim)))
+    (inline-svg (graph/dot->format dot "svg") "az-overview-graph")))
 
 (defn- groups-index->html
   "Overview page body for a grouped schema: the graph of groups, and each group with its description."
@@ -491,6 +512,7 @@
     [:div.container.az-groups-index
      (when explanation (into [:div.explanation] explanation))
      [:p.az-intro "Each group below has its own graph. Search (top right) and links reach every kind in every group."]
+     (overview-legend schema)
      [:div.az-overview (raw-string (overview-svg schema))]
      (for [gs (partition-by (comp :section second) (ordered-groups schema))]
        [:div

@@ -297,6 +297,9 @@
   []
   (rf/dispatch-sync [:initialize])
   (reagent/render [ui] (graph/by-id "app"))
+  ;; The grouped home page's graph of groups: pan/zoom only (its nodes are plain links)
+  (when-let [overview (graph/by-id "az-overview-graph")]
+    (graph/install-pan-zoom! overview))
   (if (single-page?)
     (install-index!)
     (do (reveal-hash-target!)
