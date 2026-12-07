@@ -28,9 +28,13 @@
     (testing "union domain attaches to each member"
       (is (= :Book (:type (field :Person :mentionedIn))))
       (is (= :Book (:type (field :Place :mentionedIn)))))
-    (testing "range outside the ontology falls back to :string"
-      (is (= :string (:type (field :Person :homepage))))
-      (is (= :string (:type (field :Person :knows)))))
+    (testing "class range outside the ontology gives :Object"
+      (is (= :Object (:type (field :Person :homepage))))
+      (is (= :Object (:type (field :Person :knows)))))
+    (testing "no range: :Object for an object property, :string otherwise"
+      (is (= :Object (:type (field :Event :foreshadows))))
+      (is (= :string (:type (field :Event :note))))
+      (is (= :string (:type (field :Event :epithet))) "rdfs:Literal is a literal range"))
     (testing "property without domain is dropped"
       (is (not-any? #(contains? (:fields %) :orphan) (vals (:kinds schema)))))))
 

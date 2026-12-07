@@ -114,7 +114,9 @@
   (cond (vector? type) (-> [:span "["]
                            (into (interpose " " (map #(type-html ctx %) type)))
                            (conj "]"))
-        (keyword? type) (if (get schema/primitives type)
+        (keyword? type) (if (or (get schema/primitives type)
+                                (and (= type schema/object-type)
+                                     (not (get-in ctx [:schema :kinds type]))))
                           (name type)
                           (kind-link ctx type))
         :else (pr-str type)))

@@ -117,3 +117,14 @@ ex2:Scribe a owl:Class ;
     rdfs:range :Tribe .
 
 :Tribe a owl:Class .
+
+# Properties with no range: object properties range over entities, others over literals
+:foreshadows a owl:ObjectProperty ;
+    rdfs:domain :Event .
+
+:note a owl:DatatypeProperty ;
+    rdfs:domain :Event .
+
+:epithet a owl:DatatypeProperty ;
+    rdfs:domain :Event ;
+    rdfs:range rdfs:Literal .

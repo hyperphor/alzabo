@@ -15,6 +15,11 @@
                  numeric-primitives
                  #{:string :boolean :instant :keyword}))
 
+;;; A reference to an entity of unspecified kind (owl:Thing), for fields whose values are entities
+;;; but whose range names no kind. Not a primitive: exports treat it as a reference. A schema may
+;;; still define a kind of this name, which then takes precedence.
+(def object-type :Object)
+
 ;;; Schema spec
 
 (s/def ::type (s/or :key keyword?       ;TODO check that these are actual types (kinds or primitives)

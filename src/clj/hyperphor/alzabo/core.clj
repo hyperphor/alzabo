@@ -31,6 +31,8 @@
         schema (condp re-find (str schema-file)
                  #"\.ya?ml$" (linkml/linkml->alzabo schema-file)
                  #"\.ofn$" (owl/owl->alzabo schema-file)
+                 ;; resolved lazily: Jena is a :provided dependency
+                 #"\.(ttl|rdf|owl|nt|jsonld)$" ((requiring-resolve 'hyperphor.alzabo.import.turtle/ttl->schema) schema-file)
                  (schema/read-schema schema-file))]
     (config/set! :version (:version schema)) ;?
     schema))

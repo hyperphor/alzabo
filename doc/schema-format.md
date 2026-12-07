@@ -30,6 +30,8 @@ A field definition is a map with attributes:
 
 The defined primitives are `#{:string :boolean :float :double :long :bigint :bigdec :instant :keyword :uuid}`. 
 
+`:Object` (unless a kind of that name is defined) is a reference to an entity of unspecified kind, like `owl:Thing`. Importers use it for object properties whose range names no kind in the schema. It is not a primitive: exports treat it as a reference.
+
 ### Groups
 
 For a schema too big for one graph (an ontology split into modules, say), give kinds a `:group` and the

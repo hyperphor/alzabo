@@ -13,7 +13,8 @@
 ;;;                                       kind key is the local name, or prefix.LocalName (:sem.Test) when
 ;;;                                       classes in different namespaces share it
 ;;;   rdf:Property / owl:*Property     -> field on each rdfs:domain class (incl. owl:unionOf); no domain -> dropped
-;;;   rdfs:range                       -> xsd primitive, or a kind; classes not defined here -> :string
+;;;   rdfs:range                       -> xsd primitive, or a kind; classes not defined here (and
+;;;                                       object properties with no range) -> :Object (schema/object-type)
 ;;;   owl:FunctionalProperty           -> :cardinality :one, otherwise :many (RDF properties are multi-valued)
 ;;;   rdfs:subClassOf an owl:Restriction on p -> field p on the class, typed by the restriction's filler
 ;;;                                       (someValuesFrom, allValuesFrom, onClass, onDataRange; else p's range),
@@ -95,11 +96,27 @@
    (zipmap ["date" "dateTime" "dateTimeStamp" "time" "gYear" "gYearMonth"] (repeat :instant))
    {"boolean" :boolean}))
 
+(def ^:private literal-ranges
+  "Non-xsd ranges whose values are literals."
+  #{(.getURI RDFS/Literal) (str RDF/uri "langString") (str RDF/uri "PlainLiteral")
+    (str RDF/uri "XMLLiteral") (str RDF/uri "HTML") (str RDF/uri "JSON")})
+
 (defn- range-type
+  "The kind or primitive for range `r`. A class not defined here (owl:Thing, rdfs:Resource, another
+  ontology's class) still ranges over entities, so it gives schema/object-type rather than a primitive."
   [^Resource r class-keys]
   (cond (.startsWith (.getURI r) XSD/NS) (get xsd-primitives (local-name r) :string)
         (contains? class-keys r) (class-keys r)
-        :else :string))
+        (or (contains? literal-ranges (.getURI r))
+            (.hasProperty r RDF/type ^RDFNode RDFS/Datatype)) :string
+        :else schema/object-type))
+
+(defn- unranged-type
+  "Type of a property with no usable range: an object property's values are entities, other properties' literals."
+  [^Model model prop]
+  (if (.contains model ^Resource prop RDF/type ^RDFNode OWL/ObjectProperty)
+    schema/object-type
+    :string))
 
 (defn- classes
   [model]
@@ -121,7 +138,7 @@
         ;; Prefer a kind reference over a primitive when there are multiple ranges
         type (or (some class-keys ranges)
                  (some-> (first ranges) (range-type class-keys))
-                 :string)
+                 (unranged-type model prop))
         functional? (.contains ^Model model prop RDF/type ^RDFNode OWL/FunctionalProperty)]
     (cond-> {:type type
              :cardinality (if functional? :one :many)}
