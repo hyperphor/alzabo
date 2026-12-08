@@ -10,8 +10,10 @@ on:
 jobs:
 
   build:
-    # Run on macos because graphviz has some kind of size bug on Ubuntu
-    runs-on: macos-latest
+    # Ubuntu, since hosted macOS runners were often never assigned. Graphviz measures labels with
+    # the fonts installed; fonts-liberation gives it Helvetica/Times metric-compatible faces, so
+    # node boxes fit the text the browser draws.
+    runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ secrets.PAT_GITHUB }}
 
@@ -27,10 +29,13 @@ jobs:
             ${{ runner.os }}-maven-
 
       - name: Install lein
-        run: brew install leiningen
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/technomancy/leiningen/stable/bin/lein -o /usr/local/bin/lein
+          chmod +x /usr/local/bin/lein
+          lein version
 
-      - name: Install Graphviz
-        uses: tlylt/install-graphviz@v1.0.0
+      - name: Install Graphviz and fonts
+        run: sudo apt-get update && sudo apt-get install -y graphviz fonts-liberation
 
       - name: Build Alzabo cljs
         run: lein with-profile +prod,-dev cljsbuild once
