@@ -1,0 +1,151 @@
+{
+ "name": "MINI",
+ "dialect": "Snowflake",
+ "description": "Synthetic fixture in the Spider 2 metadata format",
+ "overview": "A tiny made-up database used by the importer tests.",
+ "purpose": "Testing.",
+ "vocabulary": {
+  "CAND": "Candidate",
+  "CMTE": "Committee"
+ },
+ "partitioning": {
+  "FEC_CANDIDATE_MASTER": {
+   "description": "Candidates by cycle.",
+   "naming_pattern": "CANDIDATE_MASTER_{CYCLE}",
+   "same_columns_as": "CN20"
+  },
+  "FEC_COMMITTEE_MASTER": {
+   "description": "Committees by cycle.",
+   "naming_pattern": "COMMITTEE_MASTER_{CYCLE}",
+   "same_columns_as": "CM20"
+  },
+  "FEC_INDIVIDUAL_CONTRIBUTIONS": {
+   "description": "Individual contributions by cycle.",
+   "naming_pattern": "INDIVIDUAL_CONTRIBUTIONS_{CYCLE}",
+   "same_columns_as": "INDIV20"
+  },
+  "FEC_OPERATING_EXPENDITURES": {
+   "description": "Operating expenditures by cycle.",
+   "naming_pattern": "OPERATING_EXPENDITURES_{CYCLE}",
+   "same_columns_as": "OPPEXP20"
+  },
+  "ACS_STATE": {
+   "description": "ACS states.",
+   "naming_pattern": "STATE_{YEAR}_{PERIOD}",
+   "same_columns_as": "STATE_2018_5YR"
+  },
+  "ACS_COUNTY": {
+   "description": "ACS counties.",
+   "naming_pattern": "COUNTY_{YEAR}_{PERIOD}",
+   "same_columns_as": "COUNTY_2018_5YR"
+  },
+  "GEO_CENSUS_TRACTS_BY_STATE": {
+   "description": "Tracts by state.",
+   "naming_pattern": "CENSUS_TRACTS_{STATE_OR_TERRITORY}",
+   "same_columns_as": "US_CENSUS_TRACTS_NATIONAL"
+  }
+ },
+ "concepts": {
+  "Political Candidate": "Represents a candidate, stored in `FEC.CANDIDATE_MASTER_{CYCLE}` tables and identified by `cand_id`.",
+  "Campaign Finance Transaction": "A financial event, stored in various `FEC` tables like `INDIVIDUAL_CONTRIBUTIONS_{CYCLE}` or `OPERATING_EXPENDITURES_{CYCLE}`, identified by `sub_id`, linked via `cmte_id`, with `transaction_amt` and `image_num`.",
+  "Geographic Area (Census)": "A geographic unit identified by `geo_id` with metrics like `total_pop` and `median_income`."
+ },
+ "joins": [
+  {
+   "sql": "SELECT * FROM INDIV20 JOIN CM20 ON INDIV20.CMTE_ID = CM20.CMTE_ID",
+   "description": "Many-to-one."
+  },
+  {
+   "sql": "SELECT * FROM NOT_A_TABLE JOIN CM20 ON NOT_A_TABLE.X = CM20.CMTE_ID",
+   "description": "Unresolvable."
+  }
+ ],
+ "schemas": {
+  "FEC": {
+   "analysis": "Campaign finance.",
+   "overview": {
+    "CANDIDATE_MASTER_CYCLE": {
+     "description": "Each row is a candidate.",
+     "columns": {
+      "cand_id": "FEC candidate id.",
+      "cand_name": "Full name.",
+      "cand_election_yr": "Election year."
+     }
+    },
+    "COMMITTEE_MASTER_CYCLE": {
+     "description": "Each row is a committee.",
+     "columns": {
+      "cmte_id": "FEC committee id.",
+      "cmte_nm": "Committee name."
+     }
+    }
+   },
+   "tables": {
+    "CN16": {
+     "DDL": "create or replace TABLE CN16 (\n\t\"cand_id\" VARCHAR(16777216),\n\t\"cand_name\" VARCHAR(16777216),\n\t\"cand_election_yr\" NUMBER(38,0),\n\t\"cand_legacy\" VARCHAR(16777216)\n);",
+     "row_count": 10
+    },
+    "CN18": {
+     "DDL": "create or replace TABLE CN18 (\n\t\"cand_id\" VARCHAR(16777216),\n\t\"cand_name\" VARCHAR(16777216),\n\t\"cand_election_yr\" NUMBER(38,0)\n);",
+     "row_count": 10
+    },
+    "CN20": {
+     "DDL": "create or replace TABLE CN20 (\n\t\"cand_id\" VARCHAR(16777216),\n\t\"cand_name\" VARCHAR(16777216),\n\t\"cand_election_yr\" NUMBER(38,0)\n);",
+     "row_count": 10
+    },
+    "CANDIDATE_2020": {
+     "DDL": "create or replace TABLE CANDIDATE_2020 (\n\t\"cand_id\" VARCHAR(16777216),\n\t\"cand_name\" VARCHAR(16777216),\n\t\"cand_election_yr\" NUMBER(38,0)\n);",
+     "row_count": 10
+    },
+    "CM20": {
+     "DDL": "create or replace TABLE CM20 (\n\t\"cmte_id\" VARCHAR(16777216),\n\t\"cmte_nm\" VARCHAR(16777216)\n);",
+     "row_count": 10
+    },
+    "INDIV20": {
+     "DDL": "create or replace TABLE INDIV20 (\n\t\"sub_id\" NUMBER(38,0),\n\t\"cmte_id\" VARCHAR(16777216),\n\t\"transaction_amt\" NUMBER(38,9),\n\t\"image_num\" VARCHAR(16777216)\n);",
+     "row_count": 10
+    },
+    "INDIV18": {
+     "DDL": "create or replace TABLE INDIV18 (\n\t\"sub_id\" NUMBER(38,0),\n\t\"cmte_id\" VARCHAR(16777216),\n\t\"transaction_amt\" NUMBER(38,9),\n\t\"image_num\" VARCHAR(16777216)\n);",
+     "row_count": 10
+    },
+    "OPPEXP20": {
+     "DDL": "create or replace TABLE OPPEXP20 (\n\t\"sub_id\" NUMBER(38,0),\n\t\"cmte_id\" VARCHAR(16777216),\n\t\"transaction_amt\" NUMBER(38,9),\n\t\"image_num\" VARCHAR(16777216),\n\t\"purpose\" VARCHAR(16777216)\n);",
+     "row_count": 10
+    }
+   }
+  },
+  "ACS": {
+   "analysis": "Census survey.",
+   "overview": {},
+   "tables": {
+    "STATE_2018_5YR": {
+     "DDL": "create or replace TABLE STATE_2018_5YR (\n\t\"geo_id\" VARCHAR(16777216),\n\t\"total_pop\" NUMBER(38,9),\n\t\"median_income\" NUMBER(38,9),\n\t\"do_date\" DATE\n);",
+     "row_count": 10
+    },
+    "STATE_2019_5YR": {
+     "DDL": "create or replace TABLE STATE_2019_5YR (\n\t\"geo_id\" VARCHAR(16777216),\n\t\"total_pop\" NUMBER(38,9),\n\t\"median_income\" NUMBER(38,9),\n\t\"do_date\" DATE\n);",
+     "row_count": 10
+    },
+    "COUNTY_2018_5YR": {
+     "DDL": "create or replace TABLE COUNTY_2018_5YR (\n\t\"geo_id\" VARCHAR(16777216),\n\t\"total_pop\" NUMBER(38,9),\n\t\"median_income\" NUMBER(38,9),\n\t\"do_date\" DATE\n);",
+     "row_count": 10
+    }
+   }
+  },
+  "GEO": {
+   "analysis": "Tract boundaries.",
+   "overview": {},
+   "tables": {
+    "US_CENSUS_TRACTS_NATIONAL": {
+     "DDL": "create or replace TABLE US_CENSUS_TRACTS_NATIONAL (\n\t\"geo_id\" VARCHAR(16777216),\n\t\"tract_geom\" BINARY(8388608)\n);",
+     "row_count": 10
+    },
+    "CENSUS_TRACTS_ALASKA": {
+     "DDL": "create or replace TABLE CENSUS_TRACTS_ALASKA (\n\t\"geo_id\" VARCHAR(16777216),\n\t\"tract_geom\" BINARY(8388608),\n\t\"state_fips\" VARCHAR(16777216)\n);",
+     "row_count": 10
+    }
+   }
+  }
+ }
+}
