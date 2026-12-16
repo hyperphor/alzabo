@@ -207,3 +207,38 @@
       (schema->html (assoc-in schema [:render :instances?] false) output-path)
       (is (not (s/includes? (slurp (str output-path "index.html")) "i__Planet__0"))))
     (is (schema/validate-schema schema))))
+
+(deftest test-undefined-kind
+  (let [schema {:title "t" :version "1"
+                :kinds {:a {:fields {:b {:type :b}}}
+                        :b {:undefined? true :doc "Referenced only." :fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (let [index (slurp (str output-path "index.html"))
+          dot (slurp (str output-path "schema.dot"))]
+      (testing "undefined kinds are marked in the graph: extra class, dashed grey italic"
+        (is (re-find #"<g id=\"k__b\" class=\"node kind cat__default undefined\"" index))
+        (is (re-find #"<g id=\"k__a\" class=\"node kind cat__default\"" index))
+        (is (re-find #"(?s)\"b\" \[[^\]]*style=\"dashed,filled\"" dot))
+        (is (re-find #"Helvetica-Oblique" dot))))
+    (testing "the kind page says so; defined kinds' pages don't"
+      (is (re-find #"az-undefined" (slurp (str output-path "b.html"))))
+      (is (not (re-find #"az-undefined" (slurp (str output-path "a.html"))))))))
+
+(deftest test-kind-left-out-of-graph
+  (let [schema {:title "t" :version "1"
+                :kinds {:a {:fields {:n {:type :string}}}
+                        :hidden {:graph? false :fields {:h {:type :a}}}
+                        :child {:extends :hidden :fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (let [index (slurp (str output-path "index.html"))
+          dot (slurp (str output-path "schema.dot"))]
+      (testing "no node and no edges for a :graph? false kind"
+        (is (re-find #"id=\"k__a\"" index))
+        (is (not (re-find #"k__hidden" index)))
+        (is (not (re-find #"hidden" dot)))
+        (is (not (re-find #"r__hidden|isa__child__hidden" index))))
+      (testing "but it still has a page, and is searchable"
+        (is (.exists (clojure.java.io/file output-path "hidden.html")))
+        (is (re-find #"hidden" (slurp (str output-path "schema.js"))))))))

@@ -1,0 +1,39 @@
+# Two-file fixture, part 1. B is defined in multi-b.ttl; Missing is defined nowhere.
+@prefix a:    <http://example.org/a#> .
+@prefix b:    <http://example.org/b#> .
+@prefix ext:  <http://example.org/ext#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<http://example.org/a> a owl:Ontology ; rdfs:label "A ontology" ;
+    skos:definition "A long description that must not become the title." .
+
+a:A a owl:Class ;
+    skos:definition "The A class." .
+
+a:toB a owl:ObjectProperty ;
+    rdfs:domain a:A ;
+    rdfs:range b:B .
+
+a:toMissing a owl:ObjectProperty ;
+    rdfs:domain a:A ;
+    rdfs:range ext:Missing .
+
+a:fromMissing a owl:ObjectProperty ;
+    rdfs:domain ext:Missing ;
+    rdfs:range a:A .
+
+a:price a owl:DatatypeProperty ;
+    rdfs:domain a:A ;
+    rdfs:range ext:Money .
+
+a:note a owl:AnnotationProperty ;
+    rdfs:domain a:A ;
+    rdfs:label "note" ;
+    skos:definition "A note on A." .
+
+a:confidence a owl:AnnotationProperty ;
+    rdfs:range ext:Level ;
+    skos:definition "How sure we are." .

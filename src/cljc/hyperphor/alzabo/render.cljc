@@ -24,15 +24,24 @@
                       (list [fname type cardinality])))
                   (get-in kinds [kind :fields]))))
 
+(defn in-graph?
+  "False for a kind that asks to be left out of the graph (:graph? false)."
+  [kinds kind]
+  (not (false? (get-in kinds [kind :graph?]))))
+
 (defn graph-edges
   "Graph edges of `schema` as maps of :id :class (\"rel\" or \"isa\") :from :to, plus :field :cardinality on relations."
   [{:keys [kinds] :as schema}]
   (concat
    (for [kind (keys kinds)
-         [field ref cardinality] (kind-relations kind schema)]
+         :when (in-graph? kinds kind)
+         [field ref cardinality] (kind-relations kind schema)
+         :when (in-graph? kinds ref)]
      {:id (rel-id kind field ref) :class "rel" :from kind :to ref :field field :cardinality cardinality})
    (for [kind (keys kinds)
-         parent (schema/get-parents schema kind)]
+         :when (in-graph? kinds kind)
+         parent (schema/get-parents schema kind)
+         :when (in-graph? kinds parent)]
      {:id (isa-id kind parent) :class "isa" :from kind :to parent})))
 
 ;;; Instance nodes: each kind's named instances drawn beside it, at most :max-instances of them, the rest
@@ -55,7 +64,7 @@
   (let [{:keys [instances? max-instances] :or {instances? true max-instances default-max-instances}} render]
     (when instances?
       (for [[kind {:keys [ghost?]}] kinds
-            :when (not ghost?)
+            :when (and (not ghost?) (in-graph? kinds kind))
             :let [insts (schema/instances schema kind)
                   shown (take max-instances insts)
                   more (- (count insts) (count shown))]
@@ -246,13 +255,15 @@
 
 (defn kind-page
   [{:keys [schema] :as ctx} kind]
-  (let [{:keys [unique-id label doc icon annotations]} (get-in schema [:kinds kind])
+  (let [{:keys [unique-id label doc icon annotations undefined?]} (get-in schema [:kinds kind])
         parents (schema/get-parents schema kind)
         inherited (schema/inherited-fields schema kind)
         all-fields (schema/all-fields schema kind)]
     [:div.container.az-page
      (backlink ctx)
      [:h1 (when icon [:span.az-icon icon]) (name kind)]
+     (when undefined?
+       [:div.az-undefined "Not defined in this schema; it is referenced by other kinds."])
      (when doc (into [:div.kind_doc] (linkify doc)))
      (when (seq parents)
        (-> [:div.az-extends [:b "Extends: "]]

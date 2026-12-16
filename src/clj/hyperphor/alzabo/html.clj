@@ -245,15 +245,21 @@
      :node-attrs node-attrs
      :edge-attrs edge-attrs
      :nodes (concat
-             (for [[kind {:keys [doc category icon] :as kind-def :or {category :default}}] (category-sorted kinds categories)]
+             (for [[kind {:keys [doc category icon undefined?] :as kind-def :or {category :default}}] (category-sorted kinds categories)
+                   :when (render/in-graph? kinds kind)]
               [(clean kind)
                (merge {:URL (kind-url kind)
                        :id (render/node-id kind)
-                       :class (str "kind " (render/category-class category))
+                       :class (str "kind " (render/category-class category) (when undefined? " undefined"))
                        :label (str (when icon (str icon " ")) (wrap-label (name kind) label-wrap))
                        :tooltip (or doc (name kind))
                        :fillcolor (get-in categories [category :color])}
                       (get-in categories [category :node-attrs])
+                      ;; placeholder for something referenced but not defined: dashed, grey, italic
+                      (when undefined?
+                        {:style "dashed,filled" :color "#888888" :fillcolor "#ffffff"
+                         :fontcolor "#666666" :fontname "Helvetica-Oblique"
+                         :tooltip (str (name kind) " (not defined in this schema)")})
                       (:node-attrs kind-def))])
              (for [{:keys [id kind label doc instance]} instances]
                [id
@@ -310,7 +316,7 @@
   Uncategorized kinds stay outside any cluster."
   [schema]
   (let [{:keys [kinds categories render]} (with-graph-defaults schema)
-        groups (group-by (fn [[_ kdef]] (:category kdef)) kinds)
+        groups (group-by (fn [[_ kdef]] (:category kdef)) (filter (fn [[k _]] (render/in-graph? kinds k)) kinds))
         used (filter #(and (not= % :default) (get groups %)) (keys categories))]
     (when (and (:clusters? render) (> (count used) 1))
       (for [cat used

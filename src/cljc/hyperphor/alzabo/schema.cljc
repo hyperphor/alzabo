@@ -102,6 +102,13 @@
                                               :hyperphor.alzabo.schema.instance/values])))
 (s/def ::instances (s/coll-of ::instance :kind sequential?))
 
+;;; True for a placeholder kind: referenced (as a type, parent...) but not defined in this schema.
+;;; The graph draws these distinctively.
+(s/def ::undefined? boolean?)
+
+;;; false keeps a kind out of the graph (it still has a page, and is listed and searchable).
+(s/def ::graph? boolean?)
+
 (s/def ::kind (s/keys :req-un [::fields]
                       :opt-un [::doc ::group
                                ::uri
@@ -109,7 +116,9 @@
                                ::extends
                                ::icon
                                ::annotations
-                               ::instances]))
+                               ::instances
+                               ::undefined?
+                               ::graph?]))
                       
 (s/def ::kinds (s/map-of keyword? ::kind :conform-keys? true))
 

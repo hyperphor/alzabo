@@ -6,14 +6,16 @@
 (def schema (sut/ttl->schema "test/resources/turtle/bible-mini.ttl"))
 
 (deftest test-kinds
-  (is (= #{:Thing :Person :Prophet :Place :Event :Book :ex2.Person :Scribe :Judge :Tribe} (set (keys (:kinds schema)))))
+  ;; foaf:Person and foaf:Document are used but not defined, so they are undefined stubs; :NoDomain holds the orphan property
+  (is (= #{:Thing :Person :Prophet :Place :Event :Book :ex2.Person :Scribe :Judge :Tribe :foaf.Person :Document :NoDomain}
+         (set (keys (:kinds schema)))))
   (is (= "Bible mini ontology" (:title schema)))
   (is (= "A person mentioned in the text." (get-in schema [:kinds :Person :doc])))
   (is (= "http://example.org/bible#Person" (get-in schema [:kinds :Person :uri]))))
 
 (deftest test-extends
-  ;; External superclass (foaf:Person) is dropped
-  (is (= :Thing (get-in schema [:kinds :Person :extends])))
+  ;; An undefined superclass (foaf:Person) is a stub parent
+  (is (= #{:Thing :foaf.Person} (set (get-in schema [:kinds :Person :extends]))))
   (is (= :Person (get-in schema [:kinds :Prophet :extends])))
   (is (nil? (get-in schema [:kinds :Book :extends])))
   (is (contains? (schema/all-fields schema :Prophet) :father)))
@@ -28,15 +30,16 @@
     (testing "union domain attaches to each member"
       (is (= :Book (:type (field :Person :mentionedIn))))
       (is (= :Book (:type (field :Place :mentionedIn)))))
-    (testing "class range outside the ontology gives :Object"
-      (is (= :Object (:type (field :Person :homepage))))
-      (is (= :Object (:type (field :Person :knows)))))
+    (testing "a class range that is not defined in the ontology refers to an undefined stub kind"
+      (is (= :Document (:type (field :Person :homepage))))
+      (is (= :foaf.Person (:type (field :Person :knows)))))
     (testing "no range: :Object for an object property, :string otherwise"
       (is (= :Object (:type (field :Event :foreshadows))))
       (is (= :string (:type (field :Event :note))))
       (is (= :string (:type (field :Event :epithet))) "rdfs:Literal is a literal range"))
-    (testing "property without domain is dropped"
-      (is (not-any? #(contains? (:fields %) :orphan) (vals (:kinds schema)))))))
+    (testing "a property without a domain applies to anything, so it is on :NoDomain"
+      (is (contains? (get-in schema [:kinds :NoDomain :fields]) :orphan))
+      (is (not-any? #(contains? (:fields %) :orphan) (vals (dissoc (:kinds schema) :NoDomain)))))))
 
 (deftest test-valid
   (is (schema/validate-schema schema)))
@@ -81,3 +84,59 @@
     (is (= {:type :long :cardinality :one} (field :term)) "maxCardinality 1 gives :one; no filler, so the range")
     (is (= {:type :Tribe :cardinality :many} (field :tribe)) "hasValue takes the property's range"))
   (is (= :Person (get-in schema [:kinds :Person :fields :father :type])) "the domain field itself is unchanged"))
+
+(deftest test-undefined-stubs
+  (let [k #(get-in schema [:kinds %])]
+    (is (true? (:undefined? (k :Document))))
+    (is (= "http://xmlns.com/foaf/0.1/Document" (:uri (k :Document))))
+    (is (= {} (:fields (k :Document))))
+    (is (string? (:doc (k :Document))))
+    (testing "defined classes are not marked"
+      (is (every? #(not (:undefined? (k %))) [:Thing :Person :Prophet :Place :Event :Book])))
+    (testing "owl:Thing and the like are never stubbed"
+      (is (not-any? #{:Literal :Resource :integer :string} (keys (:kinds schema)))))))
+
+;;; Several files merged: a class defined in one file is not undefined in another.
+
+(def multi (sut/ttl->schema ["test/resources/turtle/multi-a.ttl" "test/resources/turtle/multi-b.ttl"]))
+
+(deftest test-multi-file
+  (let [k #(get-in multi [:kinds %])]
+    (testing "each file is a category"
+      (is (= :multi-a (:category (k :A))))
+      (is (= :multi-b (:category (k :B))))
+      (is (= #{:multi-a :multi-b} (set (keys (:categories multi)))))
+      (is (= "A ontology + B ontology" (:title multi))))
+    (testing "B, defined in the other file, is a real kind that A refers to"
+      (is (not (:undefined? (k :B))))
+      (is (= :B (get-in (k :A) [:fields :toB :type]))))
+    (testing "Missing is defined in neither, so it is an undefined stub, with no category"
+      (is (true? (:undefined? (k :Missing))))
+      (is (nil? (:category (k :Missing))))
+      (is (= :Missing (get-in (k :A) [:fields :toMissing :type])))
+      (is (contains? (:fields (k :Missing)) :fromMissing)))
+    (testing "a missing parent is a stub parent"
+      (is (= :Missing (:extends (k :B)))))
+    (testing "a datatype property's custom range is not stubbed"
+      (is (not (contains? (:kinds multi) :Money)))
+      (is (= :string (get-in (k :A) [:fields :price :type]))))
+    (testing "docs come from skos:definition and skos:prefLabel"
+      (is (= "The A class." (:doc (k :A))))
+      (is (= "B thing" (:doc (k :B)))))))
+
+(deftest test-single-file-has-stub
+  (let [only-a (sut/ttl->schema "test/resources/turtle/multi-a.ttl")]
+    (is (true? (get-in only-a [:kinds :B :undefined?])))))
+
+(deftest test-annotation-properties
+  (let [k #(get-in multi [:kinds %])]
+    (testing "declared annotation properties are fields like any other"
+      (is (= {:type :string :cardinality :many} (select-keys (get-in (k :A) [:fields :note]) [:type :cardinality])))
+      (is (= "A note on A." (get-in (k :A) [:fields :note :doc]))))
+    (testing "one with no domain lands on :NoDomain, with its doc"
+      (is (= "How sure we are." (get-in (k :NoDomain) [:fields :confidence :doc])))
+      (is (string? (:doc (k :NoDomain)))))
+    (testing ":NoDomain is kept out of the graph"
+      (is (false? (:graph? (k :NoDomain)))))
+    (testing "a schema with no domain-less properties has no :NoDomain kind"
+      (is (not (contains? (:kinds (sut/ttl->schema "test/resources/turtle/multi-b.ttl")) :NoDomain))))))

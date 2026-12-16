@@ -1,8 +1,10 @@
 (ns hyperphor.alzabo.import.turtle
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [hyperphor.multitool.cljcore :as ju]
+            [hyperphor.alzabo.generate.schema-gen :as sg]
             [hyperphor.alzabo.schema :as schema])
-  (:import [org.apache.jena.rdf.model Model Resource RDFNode Statement]
+  (:import [org.apache.jena.rdf.model Model ModelFactory Resource RDFNode Statement]
            [org.apache.jena.riot RDFDataMgr]
            [org.apache.jena.vocabulary RDF RDFS OWL OWL2 XSD]))
 
@@ -12,7 +14,15 @@
 ;;;   rdfs:Class / owl:Class           -> kind; rdfs:subClassOf (to classes defined here) -> :extends
 ;;;                                       kind key is the local name, or prefix.LocalName (:sem.Test) when
 ;;;                                       classes in different namespaces share it
-;;;   rdf:Property / owl:*Property     -> field on each rdfs:domain class (incl. owl:unionOf); no domain -> dropped
+;;;   rdf:Property / owl:*Property     -> field on each rdfs:domain class (incl. owl:unionOf); no domain (or
+;;;                                       only owl:Thing etc.) -> a field of the :NoDomain kind, which is
+;;;                                       kept out of the graph (:graph? false) but is listed and searchable.
+;;;                                       owl:AnnotationProperty declarations are properties too.
+;;;   a class that is a domain, range or superclass but is not defined (typed as a class) in the loaded
+;;;     file(s)                        -> a stub kind marked :undefined? true, drawn as missing. Not for rdf/rdfs/
+;;;                                       owl/xsd terms, literal or datatype ranges, or the range of a datatype
+;;;                                       or annotation property. (owl:Thing and the like stay :Object.)
+;;; Several files can be loaded together (ttl->schema takes a seq); each file's classes get their own category.
 ;;;   rdfs:range                       -> xsd primitive, or a kind; classes not defined here (and
 ;;;                                       object properties with no range) -> :Object (schema/object-type)
 ;;;   owl:FunctionalProperty           -> :cardinality :one, otherwise :many (RDF properties are multi-valued)
@@ -127,7 +137,7 @@
 
 (defn- properties
   [model]
-  (->> [RDF/Property OWL/ObjectProperty OWL/DatatypeProperty OWL/FunctionalProperty]
+  (->> [RDF/Property OWL/ObjectProperty OWL/DatatypeProperty OWL/AnnotationProperty OWL/FunctionalProperty]
        (mapcat #(subjects-of-type model %))
        named
        distinct))
@@ -139,6 +149,11 @@
         type (or (some class-keys ranges)
                  (some-> (first ranges) (range-type class-keys))
                  (unranged-type model prop))
+        ;; a datatype property's values are literals, whatever its range says
+        type (if (and (= type schema/object-type)
+                      (.contains ^Model model prop RDF/type ^RDFNode OWL/DatatypeProperty))
+               :string
+               type)
         functional? (.contains ^Model model prop RDF/type ^RDFNode OWL/FunctionalProperty)]
     (cond-> {:type type
              :cardinality (if functional? :one :many)}
@@ -333,16 +348,62 @@
           kinds
           classes))
 
+(defn- label
+  [model subject]
+  (some #(when (.isLiteral ^RDFNode %) (lexical %))
+        (concat (objects model subject RDFS/label)
+                (objects model subject (prop model (str skos "prefLabel"))))))
+
+(defn- class-doc
+  "A class's doc, else its label (rdfs:label or skos:prefLabel)."
+  [model c]
+  (or (doc model c) (label model c)))
+
 (defn- ontology-title
+  "An ontology's label, else its description (an ontology's definition is usually far too long for a title)."
   [model]
-  (some #(doc model %) (subjects-of-type model OWL/Ontology)))
+  (some #(or (label model %) (doc model %)) (subjects-of-type model OWL/Ontology)))
+
+(defn- builtin?
+  "Terms of the RDF/RDFS/OWL/XSD vocabularies are never stubbed: they have built-in meaning."
+  [^Resource r]
+  (let [uri (.getURI r)]
+    (some #(.startsWith uri ^String %) [XSD/NS (str RDF/uri) (str RDFS/uri) (str OWL/NS)])))
+
+(defn- literal-range?
+  [^Resource r]
+  (or (contains? literal-ranges (.getURI r))
+      (.hasProperty r RDF/type ^RDFNode RDFS/Datatype)))
+
+(defn- undefined-classes
+  "Classes used as a domain, range or superclass of a defined term but not defined (as classes) in `model`."
+  [^Model model defined props]
+  (let [value-prop? #(or (.contains model ^Resource % RDF/type ^RDFNode OWL/DatatypeProperty)
+                         (.contains model ^Resource % RDF/type ^RDFNode OWL/AnnotationProperty))
+        refs (concat
+              (for [c defined, p (named (objects model c RDFS/subClassOf))] p)
+              (for [p props
+                    r (concat (named (expand-unions model (objects model p RDFS/domain)))
+                              (when-not (value-prop? p)
+                                (named (expand-unions model (objects model p RDFS/range)))))]
+                r))]
+    (->> refs (remove builtin?) (remove literal-range?) (remove (set defined)) distinct)))
+
+(def ^:private no-domain-kind
+  "Kind holding properties that have no rdfs:domain."
+  :NoDomain)
 
 (defn model->schema
   "Convert a Jena Model holding an RDFS/OWL ontology into an Alzabo schema map.
-  Options: :instances? (default true) imports the resources typed with its classes as kind :instances."
-  [^Model model & {:keys [instances?] :or {instances? true}}]
+  Options: :instances? (default true) imports the resources typed with its classes as kind :instances.
+  :category-of is a function from a defined class (Resource) to a category keyword, or nil."
+  [^Model model & {:keys [instances? category-of] :or {instances? true}}]
   (let [classes (classes model)
-        class-keys (class-key-map model classes) ;Jena Resources compare by URI
+        props (properties model)
+        stubs (undefined-classes model classes props)
+        ;; keys for defined and undefined classes together, so a clash between them is prefixed too
+        class-keys (class-key-map model (concat classes stubs))
+        defined-keys (select-keys class-keys classes)
         ann-props (annotation-properties model)
         kinds (into {}
                     (for [c classes
@@ -352,24 +413,39 @@
                                              (keep class-keys)
                                              (remove #{k})
                                              distinct
-                                             vec)]]
+                                             vec)
+                                cat (when category-of (category-of c))]]
                       [k (cond-> {:fields {} :uri (.getURI ^Resource c)}
-                           (doc model c) (assoc :doc (doc model c))
+                           (class-doc model c) (assoc :doc (class-doc model c))
+                           cat (assoc :category cat)
                            (seq (annotations model ann-props c)) (assoc :annotations (annotations model ann-props c))
                            (seq parents) (assoc :extends (if (= 1 (count parents)) (first parents) parents)))]))
+        kinds (into kinds
+                    (for [^Resource r stubs]
+                      [(class-keys r) {:fields {}
+                                       :uri (.getURI r)
+                                       :undefined? true
+                                       :doc (or (class-doc model r) "Referenced, but not defined in the loaded ontology.")}]))
         kinds (reduce (fn [kinds prop]
                         (let [field (property-field model prop class-keys)
                               domains (->> (objects model prop RDFS/domain)
                                            (expand-unions model)
                                            named
                                            (keep class-keys)
-                                           distinct)]
+                                           distinct)
+                              ;; no usable domain (none, or only owl:Thing etc.) means it applies to anything
+                              domains (if (seq domains) domains [no-domain-kind])]
                           (reduce #(assoc-in %1 [%2 :fields (->key prop)] field) kinds domains)))
                       kinds
-                      (properties model))
+                      props)
+        kinds (if (seq (get-in kinds [no-domain-kind :fields]))
+                (update kinds no-domain-kind assoc
+                        :graph? false
+                        :doc "Properties declared without an rdfs:domain, which therefore apply to any subject. Not drawn in the graph.")
+                (dissoc kinds no-domain-kind))
         kinds (add-restriction-fields kinds model classes class-keys)
         kinds (if instances?
-                (add-instances kinds model class-keys
+                (add-instances kinds model defined-keys
                                (into (set (keys class-keys)) (concat (properties model) (annotation-properties model)
                                                        (subjects-of-type model OWL/Ontology))))
                 kinds)
@@ -377,12 +453,32 @@
     (cond-> {:version "1.0" :kinds kinds}
       title (assoc :title title))))
 
+(defn- file-key
+  [file]
+  (keyword (str/replace (.getName (io/file (str file))) #"\.[^.]*$" "")))
+
 (defn ttl->schema
   "Read an ontology file (Turtle, or any RDF syntax Jena recognizes by extension) into an Alzabo schema.
-  Takes the options of model->schema."
+  Takes the options of model->schema.
+  `file` may also be a seq of files, which are merged into one model so that a class defined in one is not
+  undefined in another. Each file then becomes a category (named for the file, labelled with its ontology
+  title), and the schema title joins the files' titles."
   [file & opts]
-  (-> (apply model->schema (RDFDataMgr/loadModel (str file)) opts)
-      schema/validate-schema))
+  (if-not (sequential? file)
+    (-> (apply model->schema (RDFDataMgr/loadModel (str file)) opts)
+        schema/validate-schema)
+    (let [models (mapv #(RDFDataMgr/loadModel (str %)) file)
+          merged (ModelFactory/createDefaultModel)
+          _ (doseq [^Model m models] (.add merged m) (.setNsPrefixes merged (.getNsPrefixMap m)))
+          category-of (into {} (for [[f m] (map vector file models), c (classes m)] [c (file-key f)]))
+          titles (mapv ontology-title models)
+          ks (map file-key file)]
+      (-> (apply model->schema merged :category-of category-of opts)
+          (assoc :title (str/join " + " (map #(or %1 (name %2)) titles ks))
+                 :categories (into (array-map)
+                                   (map (fn [k t color] [k {:label (or t (name k)) :color color}])
+                                        ks titles (cycle sg/category-palette))))
+          schema/validate-schema))))
 
 ;;; Convert ontology file to Alzabo schema file
 (defn convert
