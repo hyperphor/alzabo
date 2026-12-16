@@ -69,16 +69,29 @@
           dict
           enums))
 
-(defn merged-dict [{:keys [kinds enums]}]
+(defn annotation-property-dict
+  "Index each annotation property by name words, label and doc, as ('annotation-prop key)."
+  [annotation-properties dict]
+  (reduce (fn [dict [k {:keys [doc label]}]]
+            (let [def (list 'annotation-prop k)]
+              (-> dict
+                  (add-def-key k def)
+                  (add-def-text label def)
+                  (add-def-text doc def))))
+          dict
+          annotation-properties))
+
+(defn merged-dict [{:keys [kinds enums annotation-properties]}]
   (->> {}
        (kind-dict kinds)
-       (enum-dict enums)))
+       (enum-dict enums)
+       (annotation-property-dict annotation-properties)))
 
 (defn- def-name
   "The name a lexicon entry is for: the kind, field, enum or enum value."
   [[type & params]]
   (name (case type
-          (kind enum) (first params)
+          (kind enum annotation-prop) (first params)
           (prop enum-value instance) (second params))))
 
 (defn- match-rank
@@ -90,7 +103,7 @@
           :else 2)))
 
 (def ^:private type-order
-  '{kind 0 enum 1 instance 2 prop 3 enum-value 4})
+  '{kind 0 enum 1 instance 2 prop 3 annotation-prop 4 enum-value 5})
 
 ;;; This is a slow algorithm; if the lexicon gets bigger, use a trie or similar data structure
 (defn lookup [prefix lexicon]

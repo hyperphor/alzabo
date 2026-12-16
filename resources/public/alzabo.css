@@ -114,6 +114,10 @@ a.kind {
   color: #666;
   font-style: italic;
 }
+.az-undeclared, .az-undeclared a { font-style: italic; color: #666; }
+tr.az-undeclared { background-color: #fafafa; }
+.az-note { font-size: 0.8em; font-weight: normal; }
+.az-uri { font-size: 0.8em; color: #888; overflow-wrap: anywhere; }
 .category-header { padding-left: 6px; }
 
 .legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }

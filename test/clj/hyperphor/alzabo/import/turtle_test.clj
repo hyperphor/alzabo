@@ -129,14 +129,36 @@
     (is (true? (get-in only-a [:kinds :B :undefined?])))))
 
 (deftest test-annotation-properties
-  (let [k #(get-in multi [:kinds %])]
-    (testing "declared annotation properties are fields like any other"
-      (is (= {:type :string :cardinality :many} (select-keys (get-in (k :A) [:fields :note]) [:type :cardinality])))
-      (is (= "A note on A." (get-in (k :A) [:fields :note :doc]))))
-    (testing "one with no domain lands on :NoDomain, with its doc"
-      (is (= "How sure we are." (get-in (k :NoDomain) [:fields :confidence :doc])))
-      (is (string? (:doc (k :NoDomain)))))
-    (testing ":NoDomain is kept out of the graph"
-      (is (false? (:graph? (k :NoDomain)))))
-    (testing "a schema with no domain-less properties has no :NoDomain kind"
-      (is (not (contains? (:kinds (sut/ttl->schema "test/resources/turtle/multi-b.ttl")) :NoDomain))))))
+  (let [k #(get-in multi [:kinds %])
+        aps (:annotation-properties multi)]
+    (testing "declared annotation properties are not fields of any kind"
+      (is (not-any? #(or (contains? (:fields %) :note) (contains? (:fields %) :confidence)) (vals (:kinds multi))))
+      (is (not (contains? (:kinds multi) :NoDomain)) "so :NoDomain is not needed here"))
+    (testing "they are in :annotation-properties, keyed like :annotations keys"
+      (is (= {:uri "http://example.org/a#note" :doc "A note on A." :label "note" :domain [:A]}
+             (:a/note aps)))
+      (is (= "How sure we are." (:doc (:a/confidence aps))))
+      (is (= :Object (:range (:a/confidence aps))) "its range is a class defined nowhere")
+      (is (nil? (:declared? (:a/note aps))) "declared ones carry no :declared? key"))
+    (testing "a declared property that is never used is still listed"
+      (is (contains? aps :a/note)))
+    (testing "used but not declared: standard vocabulary and any other"
+      (is (= {:uri "http://www.w3.org/2004/02/skos/core#scopeNote" :declared? false} (:skos/scopeNote aps)))
+      (is (= {:uri "http://example.org/ext#reviewedBy" :declared? false} (:ext/reviewedBy aps)))
+      (is (= "Only for tests." (get-in (k :A) [:annotations :skos/scopeNote]))))
+    (testing "a used and declared property is just declared"
+      (is (= "high" (get-in (k :A) [:annotations :a/confidence])))
+      (is (nil? (:declared? (:a/confidence aps)))))
+    (testing "the doc, which is not an annotation, is not listed as used"
+      (is (not (contains? aps :skos/definition))))))
+
+(deftest test-undeclared-annotation-properties-in-bible-mini
+  (let [aps (:annotation-properties schema)]
+    (is (= #{:skos/scopeNote :rdfs/seeAlso :rdfs/comment} (set (keys aps))) "every key used in :annotations")
+    (is (every? #(false? (:declared? %)) (vals aps)))
+    (is (= "http://www.w3.org/2000/01/rdf-schema#seeAlso" (:uri (:rdfs/seeAlso aps))))))
+
+(deftest test-schema-with-registry-is-valid
+  (is (schema/validate-schema multi))
+  (is (= {:skos/scopeNote {:kinds [:A]} :ext/reviewedBy {:kinds [:A]} :a/confidence {:kinds [:A]}}
+         (schema/annotation-usage multi))))

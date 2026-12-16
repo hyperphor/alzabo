@@ -149,8 +149,27 @@
 (s/def ::render (s/keys :opt-un [::orientation ::width ::height ::edge-labels?
                                  ::graph-attrs ::node-attrs ::edge-attrs]))
 
+;;; Annotation properties (OWL's metadata-about-things: skos:scopeNote, a profiling count...) are not data fields,
+;;; so they are kept apart from the kinds: {property-key {:doc :label :uri :range :domain [kind...] :declared?}}.
+;;; Keys are those of kinds' :annotations and instances' :values (e.g. :skos/scopeNote). :declared? false marks a
+;;; property that is used but that the source ontology does not declare. Exports ignore them.
+(s/def :hyperphor.alzabo.schema.annotation-property/doc string?)
+(s/def :hyperphor.alzabo.schema.annotation-property/label string?)
+(s/def :hyperphor.alzabo.schema.annotation-property/uri string?)
+(s/def :hyperphor.alzabo.schema.annotation-property/range keyword?)
+(s/def :hyperphor.alzabo.schema.annotation-property/domain (s/coll-of keyword?))
+(s/def :hyperphor.alzabo.schema.annotation-property/declared? boolean?)
+(s/def ::annotation-property
+  (s/keys :opt-un [:hyperphor.alzabo.schema.annotation-property/doc
+                   :hyperphor.alzabo.schema.annotation-property/label
+                   :hyperphor.alzabo.schema.annotation-property/uri
+                   :hyperphor.alzabo.schema.annotation-property/range
+                   :hyperphor.alzabo.schema.annotation-property/domain
+                   :hyperphor.alzabo.schema.annotation-property/declared?]))
+(s/def ::annotation-properties (s/map-of keyword? ::annotation-property))
+
 (s/def ::schema (s/keys :req-un [::kinds]
-                        :opt-un [::enums ::version ::title ::groups
+                        :opt-un [::enums ::annotation-properties ::version ::title ::groups
                                  ::categories ::explanation ::render]))
 
 ;; Forward declaration for inheritance validation (defined later in file)
@@ -327,6 +346,23 @@
   (into {} (for [[kind kdef] (:kinds schema)
                  inst (:instances kdef)]
              [(:id (instance-map inst)) kind])))
+
+(defn annotation-usage
+  "{property-key {:kinds [kind...] :instances [[kind id]...]}}: where each of the schema's :annotation-properties
+  appears, in kinds' :annotations and in instances' :values."
+  [schema]
+  (let [known (set (keys (:annotation-properties schema)))]
+    (reduce (fn [acc [kind kdef]]
+              (as-> acc acc
+                (reduce #(update-in %1 [%2 :kinds] (fnil conj []) kind)
+                        acc (filter known (sort (keys (:annotations kdef)))))
+                (reduce (fn [acc inst]
+                          (let [{:keys [id values]} (instance-map inst)]
+                            (reduce #(update-in %1 [%2 :instances] (fnil conj []) [kind id])
+                                    acc (filter known (sort (keys values))))))
+                        acc (:instances kdef))))
+            {}
+            (sort-by key (:kinds schema)))))
 
 (defn is-reference-type?
   "Check if a type is a reference to another kind"

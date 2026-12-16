@@ -180,7 +180,10 @@
            [:tr {:data-kind (name enum)}
             [:th (render/kind-link ctx enum)]
             [:td (render/linkify (:doc (get enums enum)))]
-            [:td (enum-samples (get enums enum))]])]]]]]))
+            [:td (enum-samples (get enums enum))]])]]
+       (when (seq (:annotation-properties schema))
+         (list [:h2 [:a {:href render/annotation-properties-file} "Annotation properties"]]
+               (render/annotation-properties-summary ctx)))]]]))
 
 (defn omit-label?
   [label ref]
@@ -545,6 +548,15 @@
                (groups-nav schema group)
                (index->html sub (inline-svg svg) group)])))
 
+(defn- annotation-properties-out
+  "Write the annotation properties page, if the schema has any."
+  [output-path title schema ctx]
+  (when (seq (:annotation-properties schema))
+    (html-out output-path render/annotation-properties-file
+              (format "Annotation properties - %s - Alzabo" title)
+              schema
+              (render/annotation-properties-page ctx))))
+
 (defn- grouped-schema->html
   [{:keys [kinds enums title groups] :as schema} output-path]
   (fs/mkdirs output-path)
@@ -561,7 +573,8 @@
       (html-out output-path (kind-url enum)
                 (format "%s - %s - Alzabo" (name enum) title)
                 schema
-                (render/enum-page ctx enum))))
+                (render/enum-page ctx enum)))
+    (annotation-properties-out output-path title schema ctx))
   (doseq [[g _] (ordered-groups schema)]
     (group-page schema output-path g))
   (html-out output-path "index.html" (format "%s - Alzabo" title) schema
@@ -593,6 +606,7 @@
                 (format "%s - %s - Alzabo" (name enum) title)
                 schema
                 (render/enum-page ctx enum)))
+    (annotation-properties-out output-path title schema ctx)
     (let [svg (write-graphviz schema (output-file output-path "schema.dot"))]
       (html-out output-path
                 "index.html"

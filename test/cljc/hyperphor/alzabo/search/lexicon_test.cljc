@@ -60,3 +60,20 @@
     (is (= '[(instance :Planet :Earth)] (lex/lookup "terra" dict)))
     (is (= '[(instance :Planet :Earth)] (lex/lookup "blue" dict)))
     (is (= '[(kind :Planet)] (lex/lookup "asteroid" dict)) "annotation text finds the kind")))
+
+(def annotation-schema
+  {:kinds {:Claim {:fields {:covered {:type :string}}}}
+   :annotation-properties
+   {:dbs/uncoveredParentCount {:doc "Parent rows with no child row." :label "uncovered parent count"}
+    :skos/scopeNote {:declared? false}}})
+
+(deftest annotation-properties-are-searchable
+  (let [dict (lex/merged-dict annotation-schema)]
+    (is (= '[(annotation-prop :dbs/uncoveredParentCount)] (lex/lookup "uncoveredPar" dict)) "by name")
+    (is (= '[(annotation-prop :dbs/uncoveredParentCount)] (lex/lookup "parent" dict)) "by a word of the name")
+    (is (= '[(annotation-prop :dbs/uncoveredParentCount)] (lex/lookup "child" dict)) "by doc text")
+    (is (= '[(annotation-prop :skos/scopeNote)] (lex/lookup "scope" dict)) "an undeclared one too")
+    (is (= '[(kind :Claim) (annotation-prop :x/cost)]
+           (lex/lookup "c" (lex/merged-dict {:kinds {:Claim {:fields {}}}
+                                            :annotation-properties {:skos/scopeNote {} :x/cost {}}})))
+        "kinds rank before annotation properties")))

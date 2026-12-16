@@ -11,7 +11,10 @@
     skos:definition "A long description that must not become the title." .
 
 a:A a owl:Class ;
-    skos:definition "The A class." .
+    skos:definition "The A class." ;
+    skos:scopeNote "Only for tests." ;       # used, not declared (skos)
+    ext:reviewedBy "me" ;                    # used, not declared (not a standard vocabulary)
+    a:confidence "high" .                    # used, and declared below
 
 a:toB a owl:ObjectProperty ;
     rdfs:domain a:A ;

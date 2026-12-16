@@ -242,3 +242,40 @@
       (testing "but it still has a page, and is searchable"
         (is (.exists (clojure.java.io/file output-path "hidden.html")))
         (is (re-find #"hidden" (slurp (str output-path "schema.js"))))))))
+
+(deftest test-annotation-properties-page
+  (let [schema {:title "t" :version "1"
+                :annotation-properties {:a/note {:doc "A note." :label "note" :uri "http://x/a#note" :domain [:k]}
+                                        :skos/scopeNote {:uri "http://x/skos#scopeNote" :declared? false}}
+                :kinds {:k {:annotations {:skos/scopeNote "Scope." :other/thing "x"}
+                            :instances [{:id :i1 :values {:skos/scopeNote "inst" :ordinary "v"}}]
+                            :fields {:n {:type :string}}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (let [page (slurp (str output-path "annotation-properties.html"))
+          kind (slurp (str output-path "k.html"))
+          index (slurp (str output-path "index.html"))]
+      (testing "a page lists them, with anchors; undeclared ones are marked"
+        (is (re-find #"id=\"ap-a/note\"" page))
+        (is (re-find #"<tr[^>]*id=\"ap-skos/scopeNote\"[^>]*>" page))
+        (is (re-find #"<tr[^>]*az-undeclared[^>]*id=\"ap-skos/scopeNote\"|<tr[^>]*id=\"ap-skos/scopeNote\"[^>]*az-undeclared" page))
+        (is (not (re-find #"<tr[^>]*id=\"ap-a/note\"[^>]*az-undeclared|<tr[^>]*az-undeclared[^>]*id=\"ap-a/note\"" page)))
+        (is (re-find #"used, not declared" page))
+        (is (re-find #"A note\." page))
+        (is (re-find #"1 instance" page) "usage counts the instance that has the value"))
+      (testing "a kind's annotation keys link to their entry, if they have one"
+        (is (re-find #"href=\"annotation-properties.html#ap-skos/scopeNote\"" kind))
+        (is (not (re-find #"annotation-properties.html#ap-other/thing" kind))))
+      (testing "a kind page lists annotation properties whose domain includes it"
+        (is (re-find #"Annotation properties for this kind" kind))
+        (is (re-find #"annotation-properties.html#ap-a/note" kind)))
+      (testing "the home page links to the page and lists the properties"
+        (is (re-find #"href=\"annotation-properties.html\"" index))
+        (is (re-find #"annotation-properties.html#ap-a/note" index)))
+      (testing "they are in the search data, not in the graph"
+        (is (re-find #"a/note" (slurp (str output-path "schema.js"))))
+        (is (not (re-find #"k__a|ap-a" (slurp (str output-path "schema.dot")))))))
+    (testing "a schema with none writes no page"
+      (let [out (str (fs/temp-dir "alzabo") "/")]
+        (schema->html {:title "t" :version "1" :kinds {:k {:fields {}}}} out)
+        (is (not (.exists (clojure.java.io/file out "annotation-properties.html"))))))))

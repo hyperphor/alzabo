@@ -17,7 +17,11 @@
 ;;;   rdf:Property / owl:*Property     -> field on each rdfs:domain class (incl. owl:unionOf); no domain (or
 ;;;                                       only owl:Thing etc.) -> a field of the :NoDomain kind, which is
 ;;;                                       kept out of the graph (:graph? false) but is listed and searchable.
-;;;                                       owl:AnnotationProperty declarations are properties too.
+;;;                                       (owl:AnnotationProperty is not a field: see :annotation-properties.)
+;;;   owl:AnnotationProperty            -> an entry of :annotation-properties (doc, label, uri, range, domain), keyed
+;;;                                       like :annotations keys (:skos/scopeNote). Properties that are used in
+;;;                                       :annotations or instance :values but not declared get an entry marked
+;;;                                       :declared? false.
 ;;;   a class that is a domain, range or superclass but is not defined (typed as a class) in the loaded
 ;;;     file(s)                        -> a stub kind marked :undefined? true, drawn as missing. Not for rdf/rdfs/
 ;;;                                       owl/xsd terms, literal or datatype ranges, or the range of a datatype
@@ -137,7 +141,7 @@
 
 (defn- properties
   [model]
-  (->> [RDF/Property OWL/ObjectProperty OWL/DatatypeProperty OWL/AnnotationProperty OWL/FunctionalProperty]
+  (->> [RDF/Property OWL/ObjectProperty OWL/DatatypeProperty OWL/FunctionalProperty]
        (mapcat #(subjects-of-type model %))
        named
        distinct))
@@ -354,6 +358,12 @@
         (concat (objects model subject RDFS/label)
                 (objects model subject (prop model (str skos "prefLabel"))))))
 
+(defn- class-annotations
+  "The class's :annotations, without a skos:prefLabel that is already its doc (see class-doc)."
+  [model ann-props c]
+  (cond-> (annotations model ann-props c)
+    (nil? (doc model c)) (dissoc (qname-key model (prop model (str skos "prefLabel"))))))
+
 (defn- class-doc
   "A class's doc, else its label (rdfs:label or skos:prefLabel)."
   [model c]
@@ -389,6 +399,38 @@
                 r))]
     (->> refs (remove builtin?) (remove literal-range?) (remove (set defined)) distinct)))
 
+(defn- annotation-property-registry
+  "{property-key entry} for `:annotation-properties`: every declared annotation property, plus the properties
+  used in `kinds`' :annotations or instances' :values that are not declared (:declared? false). Only
+  annotation properties (declared, or from rdfs, skos, dc) count among instance values, which also hold data."
+  [^Model model ann-props class-keys kinds]
+  (let [pred-by-key (into {} (for [^Statement st (iterator-seq (.listStatements model))
+                                   :let [p (.getPredicate st)]]
+                               [(qname-key model p) p]))
+        used (into (set (mapcat (comp keys :annotations) (vals kinds)))
+                   (for [kdef (vals kinds), inst (:instances kdef)
+                         k (keys (:values inst))
+                         :let [p (pred-by-key k)]
+                         :when (and p (annotation-property? ann-props p))]
+                     k))
+        declared (for [^Resource p ann-props
+                       :let [d (doc model p) l (label model p)
+                             rs (named (objects model p RDFS/range))
+                             domain (->> (objects model p RDFS/domain) (expand-unions model) named
+                                         (keep class-keys) distinct vec)]]
+                   [(qname-key model p)
+                    (cond-> {:uri (.getURI p)}
+                      d (assoc :doc d)
+                      (and l (not= l d)) (assoc :label l)
+                      (seq rs) (assoc :range (or (some class-keys rs) (range-type (first rs) class-keys)))
+                      (seq domain) (assoc :domain domain))])
+        declared (into (sorted-map) declared)]
+    (into declared
+          (for [k (sort (remove declared used))
+                :let [p (pred-by-key k)]
+                :when p]
+            [k {:uri (.getURI ^Resource p) :declared? false}]))))
+
 (def ^:private no-domain-kind
   "Kind holding properties that have no rdfs:domain."
   :NoDomain)
@@ -418,7 +460,7 @@
                       [k (cond-> {:fields {} :uri (.getURI ^Resource c)}
                            (class-doc model c) (assoc :doc (class-doc model c))
                            cat (assoc :category cat)
-                           (seq (annotations model ann-props c)) (assoc :annotations (annotations model ann-props c))
+                           (seq (class-annotations model ann-props c)) (assoc :annotations (class-annotations model ann-props c))
                            (seq parents) (assoc :extends (if (= 1 (count parents)) (first parents) parents)))]))
         kinds (into kinds
                     (for [^Resource r stubs]
@@ -449,9 +491,11 @@
                                (into (set (keys class-keys)) (concat (properties model) (annotation-properties model)
                                                        (subjects-of-type model OWL/Ontology))))
                 kinds)
-        title (ontology-title model)]
+        title (ontology-title model)
+        aps (annotation-property-registry model ann-props class-keys kinds)]
     (cond-> {:version "1.0" :kinds kinds}
-      title (assoc :title title))))
+      title (assoc :title title)
+      (seq aps) (assoc :annotation-properties aps))))
 
 (defn- file-key
   [file]

@@ -190,13 +190,23 @@
   [sep render v]
   (into [:span] (interpose sep (map render (if (vector? v) v [v])))))
 
+(def annotation-properties-file "annotation-properties.html")
+
+(defn annotation-property-href
+  "Link to annotation property `k` (a keyword like :skos/scopeNote) on the annotation properties page."
+  [k]
+  (str annotation-properties-file "#ap-" (subs (str k) 1)))
+
 (defn- annotations-table
-  [annotations]
+  "`known`: the keys that are annotation properties of the schema, which get a link to their entry."
+  [annotations known]
   (when (seq annotations)
     [:table.table.table-sm.az-annotations
      (into [:tbody]
            (for [[k v] (sort-by (comp key-text key) annotations)]
-             [:tr [:th.nowrap (key-text k)]
+             [:tr [:th.nowrap (if (contains? known k)
+                                [:a {:href (annotation-property-href k)} (key-text k)]
+                                (key-text k))]
               [:td (values-list [:br] #(into [:span] (linkify %)) v)]]))]))
 
 (defn- id-text
@@ -253,6 +263,53 @@
               [:details [:summary (str "Show all " n)] (instances-table ctx insts)]
               (instances-table ctx insts))))))
 
+(defn- used-not-declared? [props k] (false? (get-in props [k :declared?])))
+
+(defn- kind-links
+  [ctx kinds]
+  (into [:span] (interpose ", " (map #(kind-link ctx %) kinds))))
+
+(defn annotation-properties-summary
+  "Compact list of annotation property names, each linking to its entry; undeclared ones in italics."
+  [{:keys [schema]}]
+  (let [props (:annotation-properties schema)]
+    (when (seq props)
+      (into [:p.az-annotation-summary]
+            (interpose ", "
+                       (for [k (sort-by key-text (keys props))]
+                         [:a {:href (annotation-property-href k)
+                              :class (when (used-not-declared? props k) "az-undeclared")}
+                          (key-text k)]))))))
+
+(defn annotation-properties-page
+  [{:keys [schema] :as ctx}]
+  (let [props (:annotation-properties schema)
+        usage (schema/annotation-usage schema)]
+    [:div.container.az-page
+     (backlink ctx)
+     [:h1 "Annotation properties"]
+     [:p "Properties that annotate classes and instances (notes, provenance, profiling figures) rather than describe data, "
+      "so they are not fields of any kind. Ones marked "
+      [:i "used, not declared"]
+      " appear in the data, but the loaded ontology does not declare them."]
+     [:table.table.table-sm.az-annotation-properties
+      [:thead [:tr [:th "property"] [:th "doc"] [:th "domain / range"] [:th "used on"]]]
+      (into [:tbody]
+            (for [k (sort-by key-text (keys props))
+                  :let [{:keys [doc label uri domain range]} (get props k)
+                        undeclared? (used-not-declared? props k)
+                        {:keys [kinds instances]} (get usage k)]]
+              [:tr {:id (str "ap-" (subs (str k) 1)) :class (when undeclared? "az-undeclared")}
+               [:th.nowrap (key-text k)
+                (when undeclared? [:div.az-note "used, not declared"])]
+               [:td (when label [:div [:i label]])
+                (into [:span] (linkify doc))
+                (when uri [:div.az-uri (txt uri)])]
+               [:td (when (seq domain) [:div "domain: " (kind-links ctx domain)])
+                (when range [:div "range: " (if (get-in schema [:kinds range]) (kind-link ctx range) (txt range))])]
+               [:td (when (seq kinds) [:div "kinds: " (kind-links ctx kinds)])
+                (when (seq instances) [:div (count instances) " instance" (when (> (count instances) 1) "s")])]]))]]))
+
 (defn kind-page
   [{:keys [schema] :as ctx} kind]
   (let [{:keys [unique-id label doc icon annotations undefined?]} (get-in schema [:kinds kind])
@@ -270,7 +327,12 @@
            (into (interpose ", " (map #(kind-link ctx %) parents)))))
      (group-line ctx kind)
      (when (seq annotations)
-       (list [:h3 "Annotations"] (annotations-table annotations)))
+       (list [:h3 "Annotations"] (annotations-table annotations (set (keys (:annotation-properties schema))))))
+     (when-let [aps (seq (for [[k {:keys [domain]}] (sort-by (comp key-text key) (:annotation-properties schema))
+                               :when (some (set (cons kind (schema/get-ancestors schema kind))) domain)]
+                           k))]
+       (list [:h3 "Annotation properties for this kind"]
+             (into [:p] (interpose ", " (for [k aps] [:a {:href (annotation-property-href k)} (key-text k)])))))
      [:h3 "Fields"]
      (field-table ctx kind-columns
                   (for [[field props] all-fields]

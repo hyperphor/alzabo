@@ -172,6 +172,14 @@
           (kind-link (first params))
           [:div.doc (highlight-name (get-in @(rf/subscribe [:schema]) [:kinds (first params) :fields (second params) :doc]) user-string)]]
     enum [:div "Enumeration " (kind-link (first params) (highlight-name (name (first params)) user-string))]
+    annotation-prop (let [k (first params)
+                          ap (get-in @(rf/subscribe [:schema]) [:annotation-properties k])]
+                      [:div "Annotation property "
+                       [:a {:href (render/annotation-property-href k)
+                            :on-click #(rf/dispatch [:clear-search])}
+                        (highlight-name (name k) user-string)]
+                       (when (false? (:declared? ap)) " (used, not declared)")
+                       (when-let [doc (or (:doc ap) (:label ap))] [:div.doc (highlight-name doc user-string)])])
     instance (let [[kind id] params
                    inst (some #(when (= id (:id %)) %) (schema/instances @(rf/subscribe [:schema]) kind))]
                [:div "Instance " (highlight-name (schema/instance-name inst) user-string) " of kind "
@@ -192,7 +200,9 @@
                   choice (nth choices (or @(rf/subscribe [:cursor]) 0) nil)]
               (when choice
                 (rf/dispatch [:clear-search])
-                (navigate! @(rf/subscribe [:schema]) (choice-target choice))))
+                (if (= 'annotation-prop (first choice))
+                  (set! (.-href js/location) (render/annotation-property-href (choice-target choice)))
+                  (navigate! @(rf/subscribe [:schema]) (choice-target choice)))))
     nil))
 
 (defn ui
