@@ -225,3 +225,45 @@ tr.az-center > * { background-color: #fad7a0; }
 .az-index.az-collapsed .az-divider { cursor: default; }
 .az-divider.az-dragging ~ .az-side, .az-index:has(.az-dragging) { user-select: none; }
 @media (max-width: 900px) { .az-divider { display: none; } }
+
+/* Grouped schemas: the row of group links above a group's graph, and the overview page */
+.az-groups { padding: 8px 20px; background: #fafafa; border-bottom: 1px solid #ddd; font-size: 13px; line-height: 2.1; }
+.az-section { margin-right: 14px; white-space: normal; }
+.az-section-label { font-weight: 700; color: #666; margin-right: 6px; text-transform: uppercase; font-size: 11px; }
+.az-chip { display: inline-block; border: 1px solid #bbb; border-radius: 12px; padding: 0 9px; margin: 0 4px 0 0; color: #333; text-decoration: none; background: #fff; }
+.az-chip:hover { background: #eef4fa; }
+.az-chip.az-current { background: #333; color: #fff; border-color: #333; }
+.az-chip .az-count { opacity: .6; font-size: 11px; }
+.az-chip-all { font-weight: 700; }
+.az-group { margin: 6px 0; }
+.az-groups-index .az-overview {
+  position: relative;            /* for .az-zoom */
+  height: 60vh;
+  min-height: 300px;
+  overflow: hidden;
+  margin: 10px 0 20px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+}
+#az-overview-graph {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  user-select: none;
+}
+#az-overview-graph.az-panning { cursor: grabbing; }
+.az-groups-index td.az-count { text-align: right; width: 4em; color: #666; }
+
+/* Annotations and named instances (kind :annotations, :instances) */
+.az-annotations th { width: 1%; color: #555; font-weight: 600; }
+.az-instances .az-instance-id { font-size: 0.8em; color: #888; }
+.az-instances .az-instance-value { font-size: 0.9em; }
+.az-instances .az-key { color: #666; }
+.az-instances tr:target > * { background-color: #f4ecf7; }
+a.az-instance-ref { color: #5b2c6f; }
+details > summary { cursor: pointer; color: #5b2c6f; }
+.az-instance-list { font-size: 0.85em; color: #555; margin-top: 2px; }
+.az-instance-list[open] { max-height: 12em; overflow: auto; }
+.az-count { color: #888; font-weight: normal; font-size: 0.85em; }
+#az-graph g.node.instance text { cursor: pointer; }

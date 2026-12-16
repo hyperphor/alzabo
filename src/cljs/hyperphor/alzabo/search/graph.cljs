@@ -15,12 +15,12 @@
   (qsa js/document (str "tr[data-kind=\"" (css-escape (name kind)) "\"]")))
 
 (defn element-kind
-  "Kind keyword for the graph node or list row containing `el`, if any."
+  "Kind keyword for the graph node or list row containing `el`, if any; an instance node gives its kind."
   [el]
-  (when-let [node (and el (.-closest el) (.closest el "g.kind, tr[data-kind]"))]
-    (if-let [dk (.getAttribute node "data-kind")]
-      (keyword dk)
-      (keyword (subs (.-id node) (count (render/node-id "")))))))
+  (when-let [node (and el (.-closest el) (.closest el "g.kind, g.instance, tr[data-kind]"))]
+    (cond (.getAttribute node "data-kind") (keyword (.getAttribute node "data-kind"))
+          (.contains (.-classList node) "instance") (render/instance-node-kind (.-id node))
+          :else (keyword (subs (.-id node) (count (render/node-id "")))))))
 
 (defn highlight!
   "Mark `center` (a kind), its neighbours and incident edges in `adjacency` with .hl, dim the rest; mark `selected`."

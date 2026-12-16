@@ -8,6 +8,8 @@
 ;;; Union/intersection domains and ranges are approximated by the nearest common named
 ;;; superclass, with the exact expression noted in the field :doc.
 ;;; Only one direction of each inverse pair becomes a field, since Alzabo derives inverses.
+;;; Class annotations not folded into :doc become :annotations; ClassAssertion individuals become
+;;; :instances of their class, with their property and annotation assertions as :values.
 
 ;;; Parsing
 
@@ -61,7 +63,7 @@
     form))
 
 (defn read-ofn
-  "Parse an OFN file into {:iri :version-iri :annotations [[prop value]...] :axioms [form...]}."
+  "Parse an OFN file into {:iri :version-iri :prefixes {prefix ns} :annotations [[prop value]...] :axioms [form...]}."
   [file]
   (let [forms (parse-forms (tokens (slurp file)))
         prefixes (into {} (for [[f p iri] forms :when (= f :Prefix)]
@@ -73,6 +75,7 @@
         [iris body] (split-with string? body)]
     {:iri (first iris)
      :version-iri (second iris)
+     :prefixes prefixes
      :annotations (for [[f p v] body :when (= f :Annotation)] [p v])
      :axioms (map strip-annotations (remove #(= :Annotation (first %)) body))}))
 
@@ -107,6 +110,8 @@
      :inverses (map vec (ax :InverseObjectProperties))
      :super-properties (reduce (fn [m [sub sup]] (update m sub (fnil conj []) sup))
                                {} (ax :SubObjectPropertyOf))
+     :class-assertions (for [[c ind] (ax :ClassAssertion) :when (and (string? c) (string? ind))] [c ind])
+     :property-assertions (concat (ax :ObjectPropertyAssertion) (ax :DataPropertyAssertion))
      :functional (set (map first (ax :FunctionalObjectProperty)))
      :transitive (set (map first (ax :TransitiveObjectProperty)))}))
 
@@ -223,6 +228,61 @@
                               (labelled "Note: " (a "scopeNote")))}
        (seq (a "example")) (assoc :examples (a "example")))]))
 
+(def ^:private doc-annotations
+  "Annotation properties folded into a kind's :doc (or its name), so not repeated in :annotations."
+  #{(str rdfs "label") (str skos "definition") (str skos "altLabel") (str skos "example") (str skos "scopeNote")})
+
+(defn- compact-key
+  "Keyword for IRI `iri`: :prefix/local for a declared prefix (the empty prefix gives :local), else the last path segment."
+  [prefixes iri]
+  (if-let [[p ns] (first (sort-by (comp - count second)
+                                  (filter #(s/starts-with? iri (second %)) prefixes)))]
+    (let [local (subs iri (count ns))]
+      (if (s/blank? p) (keyword local) (keyword p local)))
+    (keyword (last (s/split iri #"[#/]")))))
+
+(defn- one-or-many
+  [vs]
+  (let [vs (vec (distinct vs))]
+    (if (= 1 (count vs)) (first vs) vs)))
+
+(defn- annotations-of
+  "{key value-or-vector} of `iri`'s annotations other than `skip`, with IRI values compacted to prefix:local text."
+  [m prefixes iri skip]
+  (into (sorted-map)
+        (for [[p vs] (get-in m [:annotations iri])
+              :when (not (skip p))]
+          [(compact-key prefixes p)
+           (one-or-many (map (fn [v]
+                               ;; Literals and IRIs are both strings here; compact what is in a declared namespace
+                               (if (some #(s/starts-with? v %) (remove s/blank? (vals prefixes)))
+                                 (let [k (compact-key prefixes v)]
+                                   (if (namespace k) (str (namespace k) ":" (name k)) (name k)))
+                                 v))
+                             vs))])))
+
+(defn- instances-of
+  "{kind-key [instance...]} from the ClassAssertion axioms on named classes."
+  [m prefixes]
+  (let [individuals (set (map second (:class-assertions m)))
+        ind-key #(keyword (csk/->camelCase (label m %)))
+        values (reduce (fn [acc [p subj obj]]
+                         (update-in acc [subj (field-key m p)] (fnil conj [])
+                                    (cond (map? obj) (:literal obj)
+                                          (individuals obj) (ind-key obj)
+                                          :else obj)))
+                       {} (:property-assertions m))]
+    (reduce (fn [acc [c ind]]
+              (let [vals (merge (update-vals (get values ind {}) one-or-many)
+                                (annotations-of m prefixes ind #{(str rdfs "label") (str skos "definition")}))]
+                (update acc (kind-key m c) (fnil conj [])
+                        (cond-> {:id (ind-key ind)}
+                          (annotation m ind (str rdfs "label")) (assoc :label (label m ind))
+                          (annotation m ind (str skos "definition")) (assoc :doc (first (annotation m ind (str skos "definition"))))
+                          (seq vals) (assoc :values vals)))))
+            {}
+            (sort-by second (:class-assertions m)))))
+
 (defn- class->kind
   [m iri fields]
   (let [a #(annotation m iri (str skos %))
@@ -270,7 +330,7 @@
   "Read an OWL functional-syntax file and return an Alzabo schema.
   Options: :category-depth (default 2) picks which tree level defines categories."
   [file & {:keys [category-depth] :or {category-depth 2}}]
-  (let [{:keys [iri version-iri annotations axioms]} (read-ofn file)
+  (let [{:keys [iri version-iri prefixes annotations axioms]} (read-ofn file)
         m (model axioms)
         header (reduce (fn [h [p v]] (update h p (fnil conj []) (literal v))) {} annotations)
         inverse-of (dropped-inverses m)
@@ -279,7 +339,8 @@
                        {}
                        (for [p (:properties m) :when (not (inverse-of p))]
                          (property->field m kept-inverse p)))
-        cats (categories m category-depth)]
+        cats (categories m category-depth)
+        instances (instances-of m prefixes)]
     {:title (or (first (header (str dc "title"))) (first (header (str rdfs "label"))) iri)
      :version (or (first (header (str owl "versionInfo")))
                   (some->> version-iri (re-find #"/(\d[^/]*)/") second)
@@ -293,7 +354,10 @@
                                  ". Dashed arrows are subclass links; other arrows are object properties, placed on their domain."]]))
      :kinds (into {} (for [c (:classes m)
                            :let [k (kind-key m c)]]
-                       [k (assoc (class->kind m c (get fields k))
-                                 :category (category-of m category-depth c))]))
+                       [k (cond-> (assoc (class->kind m c (get fields k))
+                                         :category (category-of m category-depth c))
+                            (seq (annotations-of m prefixes c doc-annotations))
+                            (assoc :annotations (annotations-of m prefixes c doc-annotations))
+                            (get instances k) (assoc :instances (get instances k)))]))
      :categories cats
      :render {:edge-labels? true :taxonomy? true}}))

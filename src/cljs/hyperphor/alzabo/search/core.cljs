@@ -4,6 +4,7 @@
             [cljs.reader :as reader]
             [goog.object :as gobj]
             [hyperphor.alzabo.render :as render]
+            [hyperphor.alzabo.schema :as schema]
             [hyperphor.alzabo.search.graph :as graph]
             [hyperphor.alzabo.search.lexicon :as lex]))
 
@@ -14,15 +15,29 @@
 (defn- single-page? []
   (some? (graph/by-id "az-detail")))
 
-(defn- href
-  "Link to a kind or enum: hash route on the index, static page elsewhere."
-  [kind]
-  (if (single-page?) (str "#" (name kind)) (str (name kind) ".html")))
+(defn- current-group
+  "The group this page draws, if the schema is grouped (see hyperphor.alzabo.html/index->html)."
+  []
+  (some-> (.querySelector js/document ".az-index[data-group]") (.getAttribute "data-group")))
 
-(defn- navigate! [kind]
-  (if (single-page?)
-    (set! (.-hash js/location) (name kind))
-    (set! (.-href js/location) (str (name kind) ".html"))))
+(defn- other-group-page
+  "URL of the group page holding `kind`, when that is not the page showing now; else nil."
+  [schema kind]
+  (let [g (get-in schema [:kinds kind :group])]
+    (when (and g (current-group) (not= (name g) (current-group)))
+      (str (name g) ".html#" (name kind)))))
+
+(defn- href
+  "Link to a kind or enum: hash route on the index (or a group page, for a kind in another group), static page elsewhere."
+  [schema kind]
+  (cond (not (single-page?)) (str (name kind) ".html")
+        (other-group-page schema kind) (other-group-page schema kind)
+        :else (str "#" (name kind))))
+
+(defn- navigate! [schema kind]
+  (cond (not (single-page?)) (set! (.-href js/location) (str (name kind) ".html"))
+        (other-group-page schema kind) (set! (.-href js/location) (other-group-page schema kind))
+        :else (set! (.-hash js/location) (name kind))))
 
 (defn- choice-target
   "Kind or enum a search result refers to."
@@ -144,7 +159,7 @@
 ;;; Also used for enum links, so slightly misnamed
 (defn kind-link
   [kind & [body]]
-  [:a {:href (href kind)
+  [:a {:href (href @(rf/subscribe [:schema]) kind)
        :on-click #(rf/dispatch [:clear-search])}
    (or body
        (name kind))])
@@ -157,6 +172,11 @@
           (kind-link (first params))
           [:div.doc (highlight-name (get-in @(rf/subscribe [:schema]) [:kinds (first params) :fields (second params) :doc]) user-string)]]
     enum [:div "Enumeration " (kind-link (first params) (highlight-name (name (first params)) user-string))]
+    instance (let [[kind id] params
+                   inst (some #(when (= id (:id %)) %) (schema/instances @(rf/subscribe [:schema]) kind))]
+               [:div "Instance " (highlight-name (schema/instance-name inst) user-string) " of kind "
+                (kind-link kind)
+                (when-let [doc (:doc inst)] [:div.doc (highlight-name doc user-string)])])
     enum-value [:div "Value "
                 (highlight-name (name (second params)) user-string)
                 " (" (highlight-name (str (nth params 2)) user-string)
@@ -172,7 +192,7 @@
                   choice (nth choices (or @(rf/subscribe [:cursor]) 0) nil)]
               (when choice
                 (rf/dispatch [:clear-search])
-                (navigate! (choice-target choice))))
+                (navigate! @(rf/subscribe [:schema]) (choice-target choice))))
     nil))
 
 (defn ui
@@ -205,7 +225,7 @@
   []
   (let [selected @(rf/subscribe [:selected])
         schema @(rf/subscribe [:schema])
-        ctx {:schema schema :href #(str "#" (name %)) :index-href "#"}]
+        ctx {:schema schema :href #(href schema %) :index-href "#"}]
     (cond (get-in schema [:kinds selected]) (render/kind-page ctx selected)
           (get-in schema [:enums selected]) (render/enum-page ctx selected)
           :else nil)))
@@ -237,11 +257,16 @@
       (graph/install-pan-zoom! svg)
       (.addEventListener svg "mouseover" #(hover! (graph/element-kind (.-target %))))
       (.addEventListener svg "mouseleave" #(hover! nil))
+      ;; A click on a node selects its kind; anywhere else (background, edges) clears the selection, undimming
+      ;; the graph. A drag-pan never gets here (see graph/install-pan-zoom!).
       (.addEventListener svg "click"
                          (fn [e]
-                           (when-let [kind (and (plain-click? e) (graph/element-kind (.-target e)))]
-                             (.preventDefault e)
-                             (navigate! kind)))))
+                           (when (plain-click? e)
+                             (if-let [kind (graph/element-kind (.-target e))]
+                               (do (.preventDefault e)
+                                   (navigate! @(rf/subscribe [:schema]) kind))
+                               (when (seq (.-hash js/location))
+                                 (set! (.-hash js/location) "")))))))
     (graph/install-side-toggle!)
     (when lists
       (.addEventListener lists "mouseover"
@@ -254,14 +279,28 @@
                          (fn [e]
                            (when-let [a (and (plain-click? e) (.closest (.-target e) "a.kind[data-kind]"))]
                              (.preventDefault e)
-                             (navigate! (keyword (.getAttribute a "data-kind")))))))
+                             (navigate! @(rf/subscribe [:schema]) (keyword (.getAttribute a "data-kind")))))))
     (.addEventListener js/window "hashchange" route!)
     (reagent/render [detail-pane] (graph/by-id "az-detail"))
     (route!)))
+
+(defn- reveal-hash-target!
+  "On a static kind page, open the collapsed instance list holding the row the location hash names, and scroll to it."
+  []
+  (let [h (subs (.-hash js/location) 1)
+        el (when (seq h) (.getElementById js/document (js/decodeURIComponent h)))]
+    (when-let [details (and el (.closest el "details"))]
+      (set! (.-open details) true)
+      (.scrollIntoView el))))
 
 (defn ^:export run
   []
   (rf/dispatch-sync [:initialize])
   (reagent/render [ui] (graph/by-id "app"))
-  (when (single-page?)
-    (install-index!)))
+  ;; The grouped home page's graph of groups: pan/zoom only (its nodes are plain links)
+  (when-let [overview (graph/by-id "az-overview-graph")]
+    (graph/install-pan-zoom! overview))
+  (if (single-page?)
+    (install-index!)
+    (do (reveal-hash-target!)
+        (.addEventListener js/window "hashchange" reveal-hash-target!))))

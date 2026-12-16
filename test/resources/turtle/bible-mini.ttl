@@ -5,6 +5,8 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 @prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix ex2:  <http://example.org/other#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 <http://example.org/bible> a owl:Ontology ;
     rdfs:label "Bible mini ontology" .
@@ -20,7 +22,11 @@
     rdfs:subClassOf :Person .
 
 :Place a owl:Class ;
-    rdfs:subClassOf :Thing .
+    rdfs:subClassOf :Thing ;
+    skos:definition "A location on the earth." ;
+    rdfs:comment "Includes cities and regions." ;
+    skos:scopeNote "Not heavenly places." , "Modern names are altLabels." ;
+    rdfs:seeAlso <http://www.geonames.org/> .
 
 :Event a owl:Class ;
     rdfs:subClassOf :Thing .
@@ -62,3 +68,63 @@
 
 :orphan a rdf:Property ;
     rdfs:range xsd:string .
+
+# Named individuals: instances of their most specific class
+:Moses a owl:NamedIndividual , :Prophet , :Person ;
+    rdfs:label "Moses" ;
+    skos:definition "Led the Exodus." ;
+    :father :Amram ;
+    :mentionedIn :Exodus .
+
+:Amram a :Person .
+
+:Jerusalem a :Place ;
+    :name "Jerusalem" ;
+    :latitude "31.77"^^xsd:decimal .
+
+:Exodus a :Book .
+
+# A class sharing a local name with :Person, in another namespace
+ex2:Person a owl:Class ;
+    rdfs:subClassOf :Thing ;
+    rdfs:comment "A person in another vocabulary." .
+
+ex2:Scribe a owl:Class ;
+    rdfs:subClassOf ex2:Person .
+
+:copiedBy a owl:ObjectProperty ;
+    rdfs:domain :Book ;
+    rdfs:range ex2:Person .
+
+:Baruch a ex2:Scribe .
+
+# Restrictions become fields on the restricted class
+:Judge a owl:Class ;
+    rdfs:subClassOf :Person ,
+        [ a owl:Restriction ; owl:onProperty :judges ; owl:someValuesFrom :Place ] ,
+        [ a owl:Restriction ; owl:onProperty :judges ; owl:allValuesFrom :Thing ] ,
+        [ a owl:Restriction ; owl:onProperty :father ; owl:someValuesFrom :Prophet ] ,
+        [ a owl:Restriction ; owl:onProperty :term ; owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ; owl:onProperty :tribe ; owl:hasValue :Judah ] .
+
+:judges a owl:ObjectProperty ;
+    rdfs:comment "Where a judge held court." .
+
+:term a owl:DatatypeProperty ;
+    rdfs:range xsd:integer .
+
+:tribe a owl:ObjectProperty ;
+    rdfs:range :Tribe .
+
+:Tribe a owl:Class .
+
+# Properties with no range: object properties range over entities, others over literals
+:foreshadows a owl:ObjectProperty ;
+    rdfs:domain :Event .
+
+:note a owl:DatatypeProperty ;
+    rdfs:domain :Event .
+
+:epithet a owl:DatatypeProperty ;
+    rdfs:domain :Event ;
+    rdfs:range rdfs:Literal .

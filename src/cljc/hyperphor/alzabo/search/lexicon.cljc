@@ -25,15 +25,35 @@
             (nlp/tokens text))
     dict))
 
+(defn- annotation-texts
+  "The strings of a kind's :annotations."
+  [annotations]
+  (mapcat (fn [v] (if (vector? v) v [v])) (vals annotations)))
+
+(defn- instance-dict
+  "Index `kindname`'s instances by id and label words and doc text, as ('instance kindname id)."
+  [dict kindname instances]
+  (reduce (fn [dict inst]
+            (let [{:keys [id label doc]} (if (map? inst) inst {:id inst})
+                  def (list 'instance kindname id)]
+              (-> dict
+                  (add-def-key id def)
+                  (add-def-text label def)
+                  (add-def-text doc def))))
+          dict
+          instances))
+
 (defn kind-dict [kinds dict]
   (reduce (fn [dict [kindname kinddef]]
             (reduce (fn [dict prop]
                       (-> dict
                           (add-def-key prop (list 'prop kindname prop))
                           (add-def-text (get-in kinddef [:fields prop :doc]) (list 'prop kindname prop))))
-                    (-> dict
-                        (add-def-key kindname (list 'kind kindname))
-                        (add-def-text (:doc kinddef) (list 'kind kindname)))
+                    (as-> dict dict
+                      (add-def-key dict kindname (list 'kind kindname))
+                      (add-def-text dict (:doc kinddef) (list 'kind kindname))
+                      (reduce #(add-def-text %1 %2 (list 'kind kindname)) dict (annotation-texts (:annotations kinddef)))
+                      (instance-dict dict kindname (:instances kinddef)))
                     (keys (:fields kinddef))))
           dict
           kinds))
@@ -59,7 +79,7 @@
   [[type & params]]
   (name (case type
           (kind enum) (first params)
-          (prop enum-value) (second params))))
+          (prop enum-value instance) (second params))))
 
 (defn- match-rank
   "0 if def's name starts with prefix, 1 if a word of it does, 2 if only its doc text matched."
@@ -69,6 +89,9 @@
           (some #(str/starts-with? (str/lower-case %) prefix) (name-words n)) 1
           :else 2)))
 
+(def ^:private type-order
+  '{kind 0 enum 1 instance 2 prop 3 enum-value 4})
+
 ;;; This is a slow algorithm; if the lexicon gets bigger, use a trie or similar data structure
 (defn lookup [prefix lexicon]
   (if (empty? prefix)
@@ -77,7 +100,6 @@
           raw (filter (fn [[word defs]]
                         (= prefix (subs word 0 (min (count word) (count prefix)))))
                       lexicon)]
-      ;; Entries whose own name matches before those matched only by doc text; then kinds, enums and
-      ;; props (whose symbols happen to sort that way), then by name.
-      (take 20 (sort-by (juxt #(match-rank prefix %) first def-name)
+      ;; Entries whose own name matches before those matched only by doc text; then by type, then by name.
+      (take 20 (sort-by (juxt #(match-rank prefix %) #(type-order (first %) 9) def-name)
                         (distinct (mapcat identity (vals raw))))))))

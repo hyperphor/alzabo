@@ -15,6 +15,11 @@
                  numeric-primitives
                  #{:string :boolean :instant :keyword}))
 
+;;; A reference to an entity of unspecified kind (owl:Thing), for fields whose values are entities
+;;; but whose range names no kind. Not a primitive: exports treat it as a reference. A schema may
+;;; still define a kind of this name, which then takes precedence.
+(def object-type :Object)
+
 ;;; Schema spec
 
 (s/def ::type (s/or :key keyword?       ;TODO check that these are actual types (kinds or primitives)
@@ -70,12 +75,41 @@
 ;;; Display icon for a kind, e.g. an emoji ("🎯"); consumers decide how to render it.
 (s/def ::icon string?)
 
+;;; Optional partition of a schema's kinds into named groups (e.g. the subslices of a large ontology).
+;;; A kind says which group it is in with :group; the schema's :groups map gives each group's
+;;; :label, :doc, :color and :section (a heading to file groups under). The HTML generator draws one
+;;; graph per group while search and links span the whole schema.
+(s/def ::group keyword?)
+(s/def ::groups (s/map-of keyword? map?))
+
+;;; Descriptive metadata beyond :doc, e.g. an ontology class's skos:scopeNote or rdfs:seeAlso. Keys are
+;;; arbitrary keywords (importers use prefix/localName, e.g. :skos/scopeNote); a value is a string or a
+;;; vector of strings. Rendered on the kind page and indexed for search, never interpreted.
+(s/def ::annotation-value (s/or :one string? :many (s/coll-of string? :kind vector?)))
+(s/def ::annotations (s/map-of keyword? ::annotation-value))
+
+;;; Named instances of a kind, e.g. OWL named individuals. Each is a keyword or string naming it, or a map
+;;; with :id and optionally :label, :doc and :values (property keyword -> value or vector of values; a
+;;; keyword value naming another instance or kind is a reference to it).
+;;; An instance is listed under its most specific kind only.
+(s/def :hyperphor.alzabo.schema.instance/id (s/or :key keyword? :string string?))
+(s/def :hyperphor.alzabo.schema.instance/label string?)
+(s/def :hyperphor.alzabo.schema.instance/values (s/map-of keyword? any?))
+(s/def ::instance (s/or :name (s/or :key keyword? :string string?)
+                        :map (s/keys :req-un [:hyperphor.alzabo.schema.instance/id]
+                                     :opt-un [::doc
+                                              :hyperphor.alzabo.schema.instance/label
+                                              :hyperphor.alzabo.schema.instance/values])))
+(s/def ::instances (s/coll-of ::instance :kind sequential?))
+
 (s/def ::kind (s/keys :req-un [::fields]
-                      :opt-un [::doc
+                      :opt-un [::doc ::group
                                ::uri
                                ::reference?  ;TODO reference is too CANDEL-specific, replace with a kind-labels or tags or something
                                ::extends
-                               ::icon]))
+                               ::icon
+                               ::annotations
+                               ::instances]))
                       
 (s/def ::kinds (s/map-of keyword? ::kind :conform-keys? true))
 
@@ -107,7 +141,7 @@
                                  ::graph-attrs ::node-attrs ::edge-attrs]))
 
 (s/def ::schema (s/keys :req-un [::kinds]
-                        :opt-un [::enums ::version ::title
+                        :opt-un [::enums ::version ::title ::groups
                                  ::categories ::explanation ::render]))
 
 ;; Forward declaration for inheritance validation (defined later in file)
@@ -261,6 +295,29 @@
 (defn kind-def
   [schema kind]
   (assoc (get-in schema [:kinds kind]) :id kind))
+
+;;; Instances
+
+(defn instance-map
+  "An instance (see ::instance) as a map with at least :id."
+  [inst]
+  (if (map? inst) inst {:id inst}))
+
+(defn instances
+  "The instances of `kind`, as maps."
+  [schema kind]
+  (map instance-map (get-in schema [:kinds kind :instances])))
+
+(defn instance-name
+  [{:keys [id label]}]
+  (or label (if (keyword? id) (subs (str id) 1) (str id))))
+
+(u/defn-memoized instance-index
+  "{instance-id kind}: which kind lists each instance."
+  [schema]
+  (into {} (for [[kind kdef] (:kinds schema)
+                 inst (:instances kdef)]
+             [(:id (instance-map inst)) kind])))
 
 (defn is-reference-type?
   "Check if a type is a reference to another kind"

@@ -123,3 +123,87 @@
     (is (re-find #"<g id=\"k__loner7\" class=\"node kind cat__default\"" packed))
     (is (re-find #"<g id=\"r__root__link__k0\" class=\"edge rel\"" packed))
     (is (re-find #"<g id=\"isa__k3__root\" class=\"edge isa\"" packed))))
+
+;;; Grouped schemas: a graph page per group, kind pages and search schema for everything
+(deftest test-groups
+  (let [schema {:title "Grouped"
+                :groups {:a {:label "Group A" :doc "The first group" :order 0 :section "S"}
+                         :b {:label "Group B" :order 1 :section "S"}}
+                :kinds {:Thing {:group :a :fields {}}
+                        :Widget {:group :a :extends :Thing :fields {:madeBy {:type :Maker}}}
+                        :Maker {:group :b :fields {}}
+                        :Gadget {:group :b :extends :Thing :fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (let [files (set (map fs/base-name (fs/list-dir output-path)))
+          a (slurp (str output-path "a.html"))
+          b (slurp (str output-path "b.html"))
+          widget (slurp (str output-path "Widget.html"))]
+      (is (every? files ["index.html" "a.html" "b.html" "a.dot" "b.dot" "Thing.html" "Maker.html" "schema.js"]))
+      (testing "a group page draws its own kinds, and out-of-group parents as ghosts"
+        (is (re-find #"data-group=\"a\"" a))
+        (is (re-find #"k__Widget" a))
+        (is (not (re-find #"k__Maker" a)))
+        (is (re-find #"k__Thing" b))                    ;Gadget's parent, drawn as a ghost
+        (is (not (re-find #"<tr data-kind=\"Thing\"" b)) "ghosts are not listed"))
+      (testing "kind pages name their group and link back to its page"
+        (is (re-find #"Group: </b><a href=\"a.html\">Group A" widget))
+        (is (re-find #"href=\"a.html\">← schema" widget))))))
+
+(deftest test-overview-legend
+  (let [schema {:title "Grouped"
+                :categories {:default {:color "#111111"} :x {:label "Layer X" :color "#111111"}}
+                :groups {:a {:label "Group A" :order 0 :color "#111111"}
+                         :b {:label "Group B" :order 1 :color "#111111"}
+                         :c {:label "Group C" :order 2 :color "#222222"}}
+                :kinds {:A {:group :a :fields {}} :B {:group :b :fields {}} :C {:group :c :fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (let [index (slurp (str output-path "index.html"))
+          items (map second (re-seq #"legend-swatch[^>]*></span>([^<]*)</span>" index))]
+      (is (re-find #"id=\"az-overview-graph\"" index))
+      (is (= ["Layer X" "Group C"] items) "one swatch per color: a category's color by its label, else the groups'"))))
+
+;;; Annotations and named instances
+(deftest test-annotations-and-instances
+  (let [schema {:title "t" :version "1"
+                :kinds {:Planet {:doc "A planet."
+                                 :annotations {:skos/scopeNote ["Not dwarf planets." "See https://iau.org/x"]
+                                               :dc/source "IAU"}
+                                 :fields {}
+                                 :instances [:Mercury
+                                             {:id :Earth :label "Earth" :doc "Home."
+                                              :values {:orbits :Sun :moons ["Moon"] :neighbor :Mercury}}]}
+                        :Star {:fields {} :instances (vec (for [i (range 20)] (keyword (str "star" i))))}
+                        :Sun-like {:fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html (assoc-in schema [:kinds :Star :instances 0] :Sun) output-path)
+    (let [planet (slurp (str output-path "Planet.html"))
+          star (slurp (str output-path "Star.html"))
+          index (slurp (str output-path "index.html"))]
+      (testing "kind page shows annotations, with URLs linked"
+        (is (re-find #"<th class=\"nowrap\">skos:scopeNote</th><td><span><span>Not dwarf planets.</span><br><span>See <a href=\"https://iau.org/x\">" planet))
+        (is (s/includes? planet "dc:source")))
+      (testing "kind page lists instances; values naming instances or kinds are links"
+        (is (re-find #"<tr id=\"i-Earth\">" planet))
+        (is (re-find #"<tr id=\"i-Mercury\">" planet))
+        (is (re-find #"<a class=\"az-instance-ref\" href=\"Star.html#i-Sun\"[^>]*>Sun</a>" planet))
+        (is (re-find #"<a class=\"az-instance-ref\" href=\"Planet.html#i-Mercury\"" planet))
+        (is (not (re-find #"<details>" planet)) "a few instances are listed open")
+        (is (re-find #"<details><summary>Show all 20</summary>" star) "many are collapsed"))
+      (testing "index lists instances under their kind, collapsed"
+        (is (re-find #"<details class=\"az-instance-list\"><summary>2 instances</summary>Mercury, Earth</details>" index)))
+      (testing "graph draws instance nodes, capped with a 'more' node"
+        (is (re-find #"<g id=\"i__Planet__1\" class=\"node instance\"" index))
+        (is (re-find #"<g id=\"inst__Planet__1\" class=\"edge inst\"" index))
+        (is (re-find #"<g id=\"i__Star__14\" class=\"node instance\"" index))
+        (is (not (re-find #"i__Star__15\"" index)))
+        (is (re-find #"<g id=\"i__Star__more\" class=\"node instance more\"" index))
+        (is (s/includes? index "… 5 more")))
+      (is (= #{"i__Planet__0" "inst__Planet__0" "i__Planet__1" "inst__Planet__1"}
+             (:edges (get (render/adjacency schema) :Planet)))
+          "a kind's instance nodes light up with it"))
+    (testing ":instances? false leaves them out of the graph"
+      (schema->html (assoc-in schema [:render :instances?] false) output-path)
+      (is (not (s/includes? (slurp (str output-path "index.html")) "i__Planet__0"))))
+    (is (schema/validate-schema schema))))
