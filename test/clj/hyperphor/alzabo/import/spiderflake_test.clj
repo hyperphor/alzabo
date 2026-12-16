@@ -63,3 +63,48 @@
   (is (= {:type :committee-master}
          (select-keys (get-in (kind :individual-contributions) [:fields :committee-master]) [:type])))
   (is (= 1 (count (filter :unresolved (:joins import-report))))))
+
+;;; VARIANT columns, camelCase names, and the older metadata format (no DDL)
+
+(def ga (sut/spiderflake->alzabo "test/resources/spiderflake/mini-ga.json"))
+(defn- gk [k] (get-in ga [:kinds k]))
+
+(deftest test-camel-case
+  (is (= #{:full-visitor-id :visit-number :totals :device :hits :notes}
+         (set (keys (:fields (gk :ga-sessions))))))
+  (is (re-find #"SQL column: `fullVisitorId`" (get-in (gk :ga-sessions) [:fields :full-visitor-id :doc]))))
+
+(deftest test-variant-expansion
+  (testing "nested objects and arrays of objects become kinds"
+    (is (= {:type :hit :cardinality :many} (select-keys (get-in (gk :ga-sessions) [:fields :hits]) [:type :cardinality])))
+    (is (= :device (get-in (gk :ga-sessions) [:fields :device :type])))
+    (is (= :boolean (get-in (gk :device) [:fields :is-mobile :type]))))
+  (testing "concepts that name a nested key name that kind, and aren't applied again"
+    (is (= :session-totals (get-in (gk :ga-sessions) [:fields :totals :type])))
+    (is (re-find #"nested JSON object" (:doc (gk :session-totals))))
+    (is (= :e-commerce-product (get-in (gk :hit) [:fields :product :type])))
+    (is (not-any? #(= "Hit" (:concept %)) (:concepts (:report (meta ga))))))
+  (testing "mixed int/float samples widen to :float"
+    (is (= :float (get-in (gk :session-totals) [:fields :pageviews :type]))))
+  (testing "an empty sample array reuses the nested kind of the same key seen elsewhere"
+    (is (= :custom-dimensions (get-in (gk :hit) [:fields :custom-dimensions :type]))))
+  (testing "VARIANT with no samples stays a string and says so"
+    (is (= :string (get-in (gk :ga-sessions) [:fields :notes :type])))
+    (is (re-find #"no sample rows" (get-in (gk :ga-sessions) [:fields :notes :doc])))))
+
+(deftest test-relationship-paths
+  (testing "\"is found in TABLE.a.b\" documents and adds nested fields"
+    (is (= "The page path of a hit. JSON key: `pagePath`." (get-in (gk :page) [:fields :page-path :doc])))
+    (is (= :string (get-in (gk :e-commerce-product) [:fields :product-brand :type]))))
+  (testing "conditions that merely mention a path are not docs"
+    (is (= "The hit type." (get-in (gk :hit) [:fields :type :doc])))))
+
+(deftest test-self-join-skipped
+  (is (= 1 (count (filter :skipped-self-join (:joins (:report (meta ga))))))))
+
+(deftest test-columns-format
+  (let [f (get-in ga [:kinds :icd :fields])]
+    (is (= {:type :string :doc "The code."} (:code f)))
+    (is (= :float (get-in f [:charge :type])))
+    (is (= :boolean (get-in f [:is-header :type])))
+    (is (= "Diagnosis codes." (get-in ga [:kinds :icd :doc])))))

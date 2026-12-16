@@ -251,3 +251,37 @@ Known limits seen on FEC.json:
 - Column names that differ between years (`male_60_61` vs `male_60_to_61`) show up as separate
   fields flagged "present in only some of the physical tables".
 - Provenance is stored under the namespaced key `:spiderflake/source` on each kind.
+
+## Other Spider 2 databases (GA360, CENSUS_BUREAU_ACS_1, CMS_DATA)
+
+The same importer handles all four files. Results: FEC 31 kinds (486 physical tables), GA360 21
+kinds (366), CENSUS_BUREAU_ACS_1 33 kinds (351), CMS_DATA 37 kinds (52). What each needed:
+
+- **GA360: VARIANT columns.** The whole database is one table family (`GA_SESSIONS_{DATE}`) whose
+  structure lives in six VARIANT (JSON) columns. The importer infers a shape from the sample rows
+  (`sample_rows` hold the JSON text), and makes a kind for each nested object. Arrays of objects get
+  `:cardinality :many`. Nested objects are keyed by name, so `customDimensions` at session, hit and
+  product level is one kind. A concept whose first backticked identifier is a nested key names that kind
+  ("Hit" → `:hit`, "Session Totals" → `:session-totals`), and is then skipped in the ordinary concept
+  pass. The `relationships` entries of the form "is found in TABLE.a.b.c" supply docs and add fields the
+  samples didn't show (typed `:string`). Fields only reachable through an empty sample array reuse the
+  nested kind of the same key elsewhere. VARIANT columns with no samples stay `:string`, with a note.
+- **camelCase columns** (GA360) become kebab-case (`fullVisitorId` → `:full-visitor-id`). Where the
+  keyword can't be turned back into the SQL name, the doc says `SQL column: ...` (or `JSON key: ...`).
+- **CMS_DATA: older metadata format.** Tables have no `DDL`; instead `columns` is keyed
+  `name:TYPE` with a description per column. Those give the types and docs. There is no `description`
+  or `joins` at the top level, and `table_details` keys don't carry the schema prefix of the partition
+  key (`INPATIENT_CHARGES` vs `CMS_INPATIENT_CHARGES`), so lookups match on a trailing part of the key.
+- **CENSUS_BUREAU_ACS_1: overlapping concepts.** "Geographic Area" and "Demographic & Socio-economic
+  Metrics" cover the same 15 ACS kinds. Concepts are now applied largest family first (shorter name
+  wins ties). A kind already under a parent isn't re-parented, and a concept left with fewer than two
+  free kinds is reported as skipped.
+- **Abstract parents need at least 2 shared columns.** CMS_DATA's "OMOP Common Data Model" and
+  "Prescribed Drug" anchored several tables with nothing in common, so no parent is made for them
+  (they appear as `:skipped` in the report).
+- **Self-joins are reported as `:skipped-self-join`**, not unresolved (GA360's only join is a
+  daily-table self join).
+
+Remaining limits: concept membership is still a heuristic; JSON keys that never appear in the sample
+rows or in `relationships` are not modelled; ACS column docs exist only for columns that some
+`overview` entry documents.

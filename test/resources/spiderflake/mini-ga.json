@@ -1,0 +1,99 @@
+{
+ "name": "MINIGA",
+ "dialect": "Snowflake",
+ "overview": "Synthetic nested-JSON fixture.",
+ "partitioning": {
+  "GA_SESSIONS": {
+   "description": "Daily sessions.",
+   "naming_pattern": "GA_SESSIONS_{DATE}",
+   "same_columns_as": "GA_SESSIONS_20160801"
+  }
+ },
+ "concepts": {
+  "Session Totals": "Aggregated metrics stored as a nested JSON object in the `totals` VARIANT column.",
+  "Hit": "One interaction, stored as an array in the `hits` VARIANT column of `GA_SESSIONS` tables.",
+  "E-commerce Product": "Product details are in an array named `product` inside a `hit` object."
+ },
+ "relationships": {
+  "The page path of a hit": "is found in GA_SESSIONS_{DATE}.hits.page.pagePath",
+  "The hit type": "is found in GA_SESSIONS_{DATE}.hits.type",
+  "The product brand": "is found in GA_SESSIONS_{DATE}.hits.product.productBrand (within the nested array)",
+  "A condition": "is indicated by GA_SESSIONS_{DATE}.hits.type = 'EVENT'"
+ },
+ "joins": [
+  {
+   "sql": "SELECT * FROM GA_SESSIONS_20160801 JOIN GA_SESSIONS_20160802 ON GA_SESSIONS_20160801.fullVisitorId = GA_SESSIONS_20160802.fullVisitorId",
+   "description": "self"
+  }
+ ],
+ "schemas": {
+  "GA": {
+   "analysis": "Analytics.",
+   "tables": {
+    "GA_SESSIONS_20160801": {
+     "DDL": "create or replace TABLE GA_SESSIONS_20160801 (\n\t\"fullVisitorId\" VARCHAR(16777216),\n\t\"visitNumber\" NUMBER(38,0),\n\t\"totals\" VARIANT,\n\t\"device\" VARIANT,\n\t\"hits\" VARIANT,\n\t\"notes\" VARIANT\n);",
+     "row_count": 2,
+     "sample_rows": [
+      {
+       "fullVisitorId": "v1",
+       "visitNumber": 1,
+       "totals": "{\"hits\": 3, \"pageviews\": 2}",
+       "device": "{\"browser\": \"Firefox\", \"isMobile\": false}",
+       "hits": "[{\"hitNumber\": 1, \"type\": \"PAGE\", \"page\": {\"pagePath\": \"/a\"}, \"customDimensions\": [{\"index\": 1, \"value\": \"x\"}], \"product\": [{\"productSKU\": \"s1\", \"productPrice\": 10}]}, {\"hitNumber\": 2, \"type\": \"EVENT\", \"customDimensions\": []}]",
+       "notes": null
+      },
+      {
+       "fullVisitorId": "v2",
+       "visitNumber": 2,
+       "totals": "{\"hits\": 3, \"pageviews\": 2.5}",
+       "device": "{\"browser\": \"Firefox\", \"isMobile\": false}",
+       "hits": "[{\"hitNumber\": 1, \"type\": \"PAGE\", \"page\": {\"pagePath\": \"/a\"}, \"customDimensions\": [{\"index\": 1, \"value\": \"x\"}], \"product\": [{\"productSKU\": \"s1\", \"productPrice\": 10}]}, {\"hitNumber\": 2, \"type\": \"EVENT\", \"customDimensions\": []}]",
+       "notes": null
+      }
+     ]
+    },
+    "GA_SESSIONS_20160802": {
+     "DDL": "create or replace TABLE GA_SESSIONS_20160802 (\n\t\"fullVisitorId\" VARCHAR(16777216),\n\t\"visitNumber\" NUMBER(38,0),\n\t\"totals\" VARIANT,\n\t\"device\" VARIANT,\n\t\"hits\" VARIANT,\n\t\"notes\" VARIANT\n);",
+     "row_count": 2,
+     "sample_rows": [
+      {
+       "fullVisitorId": "v1",
+       "visitNumber": 1,
+       "totals": "{\"hits\": 3, \"pageviews\": 2}",
+       "device": "{\"browser\": \"Firefox\", \"isMobile\": false}",
+       "hits": "[{\"hitNumber\": 1, \"type\": \"PAGE\", \"page\": {\"pagePath\": \"/a\"}, \"customDimensions\": [{\"index\": 1, \"value\": \"x\"}], \"product\": [{\"productSKU\": \"s1\", \"productPrice\": 10}]}, {\"hitNumber\": 2, \"type\": \"EVENT\", \"customDimensions\": []}]",
+       "notes": null
+      },
+      {
+       "fullVisitorId": "v2",
+       "visitNumber": 2,
+       "totals": "{\"hits\": 3, \"pageviews\": 2.5}",
+       "device": "{\"browser\": \"Firefox\", \"isMobile\": false}",
+       "hits": "[{\"hitNumber\": 1, \"type\": \"PAGE\", \"page\": {\"pagePath\": \"/a\"}, \"customDimensions\": [{\"index\": 1, \"value\": \"x\"}], \"product\": [{\"productSKU\": \"s1\", \"productPrice\": 10}]}, {\"hitNumber\": 2, \"type\": \"EVENT\", \"customDimensions\": []}]",
+       "notes": null
+      }
+     ]
+    }
+   }
+  },
+  "CODES": {
+   "analysis": "Code lists in the older format: no DDL, columns keyed name:TYPE.",
+   "tables": {
+    "ICD": {
+     "analysis": "Diagnosis codes.",
+     "columns": {
+      "code:VARCHAR[16777216]": {
+       "description": "The code."
+      },
+      "charge:NUMBER[38,2]": {
+       "description": "A charge."
+      },
+      "is_header:BOOLEAN": {
+       "description": "Header flag."
+      }
+     }
+    }
+   }
+  }
+ }
+}
