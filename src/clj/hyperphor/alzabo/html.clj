@@ -378,15 +378,27 @@
         close (s/last-index-of laid "}")]
     (graphviz "neato" (str (subs laid 0 close) (s/join "\n" rels) "\n}\n") "-n2" "-Gsplines=false" "-Tsvg")))
 
+(defn schema->dot+svg
+  "[dot svg] for `schema`'s graph, laid out by Graphviz, honouring the schema's :render options as
+  schema->html does. Writes nothing."
+  [schema]
+  (let [{levels :unflatten pack? :pack?} (:render (with-graph-defaults schema))
+        spec (graph-spec schema)
+        dot (add-clusters (graph/spec->dot spec) (cluster-specs schema))]
+    [dot (if pack?
+           (packed-svg spec levels)
+           (graph/dot->format (unflatten dot levels) "svg"))]))
+
+(defn schema->svg
+  "The graph of `schema` as an SVG string, for use outside an Alzabo site (a document, a PR description's image).
+  Nodes link to <kind>.html as in a site; the schema's :render options apply. Needs Graphviz."
+  [schema]
+  (second (schema->dot+svg schema)))
+
 (defn- write-graphviz
   "Write `dot-file` and <dot-file>.svg for `schema`; returns the SVG."
   [schema dot-file]
-  (let [{levels :unflatten pack? :pack?} (:render (with-graph-defaults schema))
-        spec (graph-spec schema)
-        dot (add-clusters (graph/spec->dot spec) (cluster-specs schema))
-        svg (if pack?
-              (packed-svg spec levels)
-              (graph/dot->format (unflatten dot levels) "svg"))]
+  (let [[dot svg] (schema->dot+svg schema)]
     (println "Writing " dot-file)
     (spit dot-file dot)
     (spit (str dot-file ".svg") svg)

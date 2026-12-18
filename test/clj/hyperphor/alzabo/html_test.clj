@@ -279,3 +279,15 @@
       (let [out (str (fs/temp-dir "alzabo") "/")]
         (schema->html {:title "t" :version "1" :kinds {:k {:fields {}}}} out)
         (is (not (.exists (clojure.java.io/file out "annotation-properties.html"))))))))
+
+(deftest test-schema->svg
+  (let [schema {:kinds {:Animal {:doc "a thing"}
+                        :Dog {:extends :Animal :node-attrs {:penwidth "3" :color "#1a7f37"}}}
+                :render {:orientation :vertical :taxonomy? true :instances? false}}
+        svg (schema->svg schema)]
+    (testing "an SVG string, with a node per kind and no file written"
+      (is (s/starts-with? svg "<?xml"))
+      (is (re-find #"<svg" svg))
+      (is (every? #(s/includes? svg %) ["Animal" "Dog"])))
+    (testing "the node attributes of a kind reach the drawing"
+      (is (s/includes? svg "#1a7f37")))))

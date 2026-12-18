@@ -90,7 +90,10 @@ Add dependency `[hyperphor/alzabo <version>]
       (datomic/write-schema schema "datomic-schema.edn")
 	
       ;; generate documentation 
-      (html/schema->html schema "public/schema" {}))
+      (html/schema->html schema "public/schema" {})
+
+      ;; or just the graph, as an SVG string (for a document, a PR description); needs Graphviz
+      (spit "schema.svg" (html/schema->svg schema)))
 
 
 ## Schema Generation
