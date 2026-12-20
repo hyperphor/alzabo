@@ -2,7 +2,8 @@
   "Kind/enum page bodies as hiccup data, shared by static pages (clj) and the single-page pane (cljs).
   Also the graph DOM contract (element ids) and graph edges/adjacency derived from a schema."
   (:require [hyperphor.alzabo.schema :as schema]
-            [clojure.string :as s]))
+            [clojure.string :as s]
+            [inflections.core :as inflect]))
 
 ;;; Graph DOM contract, see design/alzabo-ui-revamp.md §4.1
 
@@ -11,15 +12,35 @@
 (defn isa-id [child parent] (str "isa__" (name child) "__" (name parent)))
 (defn category-class [category] (str "cat__" (name category)))
 
-(defn humanize
-  "Display name for a kind, enum or field id: separators and camelCase become spaces, first letter capitalized."
+(defn- words
+  "Lower-case words of a kind, enum or field id: separators and camelCase split."
   [x]
-  (let [s (-> (name x)
-              (s/replace #"([a-z0-9])([A-Z])" "$1 $2")
-              (s/replace #"[_.\-]+" " ")
-              s/trim
-              s/lower-case)]
+  (-> (name x)
+      (s/replace #"([a-z0-9])([A-Z])" "$1 $2")
+      (s/replace #"[_.\-]+" " ")
+      s/trim
+      s/lower-case
+      (s/split #" ")))
+
+(defn- sentence
+  [ws]
+  (let [s (s/join " " ws)]
     (if (seq s) (str (s/upper-case (subs s 0 1)) (subs s 1)) s)))
+
+(defn humanize
+  "Display name for an id, e.g. :overall_status -> \"Overall status\"."
+  [x]
+  (sentence (words x)))
+
+;; Words inflections singularizes badly
+(def ^:private singular-overrides {"data" "data" "metadata" "metadata" "criteria" "criterion"})
+
+(defn kind-label
+  "Humanized kind name with its last word singularized, e.g. :brief_summaries -> \"Brief summary\"."
+  [kind]
+  (let [ws (words kind)
+        w (peek ws)]
+    (sentence (conj (pop ws) (get singular-overrides w (inflect/singular w))))))
 
 (defn kind-relations
   "[field target cardinality] for each field of `kind` whose type is a kind; tuple components become field0, field1..."
@@ -125,9 +146,9 @@
                          [:td ((:display col) ctx (assoc props :id field))]))))])
 
 (defn- page-title
-  "h1 with the humanized name, plus the real name beneath when it differs."
-  [icon id]
-  (let [h (humanize id)]
+  "h1 with display `label`, plus the real name of `id` beneath when it differs."
+  [icon id label]
+  (let [h label]
     [:div.az-title
      [:h1 (when icon [:span.az-icon icon]) h]
      (when (not= h (name id)) [:div.az-real-name (name id)])]))
@@ -144,7 +165,7 @@
         all-fields (schema/all-fields schema kind)]
     [:div.container.az-page
      (backlink ctx)
-     (page-title icon kind)
+     (page-title icon kind (kind-label kind))
      (when doc (into [:div.kind_doc] (linkify doc)))
      (when (seq parents)
        (-> [:div.az-extends [:b "Extends: "]]
@@ -165,7 +186,7 @@
   (let [{:keys [values doc]} (get-in schema [:enums enum])]
     [:div.container.az-page
      (backlink ctx)
-     (page-title nil enum)
+     (page-title nil enum (humanize enum))
      (when doc (into [:div.kind_doc] (linkify doc)))
      [:table.table
       [:thead [:tr [:th "values"] [:th "doc"]]]
