@@ -224,7 +224,7 @@
                (merge {:URL (kind-url kind)
                        :id (render/node-id kind)
                        :class (str "kind " (render/category-class category))
-                       :label (str (when icon (str icon " ")) (wrap-label (name kind) label-wrap))
+                       :label (str (when icon (str icon " ")) (wrap-label (render/humanize kind) label-wrap))
                        :tooltip (or doc (name kind))
                        :fillcolor (get-in categories [category :color])}
                       (get-in categories [category :node-attrs])

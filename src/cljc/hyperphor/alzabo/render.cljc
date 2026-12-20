@@ -11,6 +11,16 @@
 (defn isa-id [child parent] (str "isa__" (name child) "__" (name parent)))
 (defn category-class [category] (str "cat__" (name category)))
 
+(defn humanize
+  "Display name for a kind, enum or field id: separators and camelCase become spaces, first letter capitalized."
+  [x]
+  (let [s (-> (name x)
+              (s/replace #"([a-z0-9])([A-Z])" "$1 $2")
+              (s/replace #"[_.\-]+" " ")
+              s/trim
+              s/lower-case)]
+    (if (seq s) (str (s/upper-case (subs s 0 1)) (subs s 1)) s)))
+
 (defn kind-relations
   "[field target cardinality] for each field of `kind` whose type is a kind; tuple components become field0, field1..."
   [kind {:keys [kinds]}]
@@ -90,10 +100,10 @@
 (def kind-columns
   [{:heading "attribute" :display (fn [_ p] [:span.nowrap (txt (:id p))])}
    {:heading "type" :display field-spec-html}
+   {:heading "doc" :display (fn [_ p] (into [:span] (linkify (:doc p))))}
    {:heading "cardinality" :display (fn [_ p] (some-> (:cardinality p) txt))}
    {:heading "unique?" :display (fn [_ p] (boold (:unique? p)))}
    {:heading "required?" :display (fn [_ p] (boold (:required? p)))}
-   {:heading "doc" :display (fn [_ p] (into [:span] (linkify (:doc p))))}
    {:heading "examples" :display (fn [_ p]
                                    (when-let [examples (seq (:examples p))]
                                      [:span.examples (s/join ", " examples)]))}])
@@ -101,9 +111,9 @@
 (def inverse-columns
   [{:heading "from" :display field-spec-html}
    {:heading "attribute" :display (fn [_ p] [:span.nowrap (txt (:id p))])}
+   {:heading "doc" :display (fn [_ p] (into [:span] (linkify (:doc p))))}
    {:heading "cardinality" :display (fn [_ p] (some-> (:cardinality p) txt))}
-   {:heading "required?" :display (fn [_ p] (boold (:required? p)))}
-   {:heading "doc" :display (fn [_ p] (into [:span] (linkify (:doc p))))}])
+   {:heading "required?" :display (fn [_ p] (boold (:required? p)))}])
 
 (defn- field-table
   [ctx columns fields]
@@ -113,6 +123,14 @@
          (for [[field props] (sort-by (comp txt first) fields)]
            (into [:tr] (for [col columns]
                          [:td ((:display col) ctx (assoc props :id field))]))))])
+
+(defn- page-title
+  "h1 with the humanized name, plus the real name beneath when it differs."
+  [icon id]
+  (let [h (humanize id)]
+    [:div.az-title
+     [:h1 (when icon [:span.az-icon icon]) h]
+     (when (not= h (name id)) [:div.az-real-name (name id)])]))
 
 (defn- backlink
   [{:keys [index-href]}]
@@ -126,7 +144,7 @@
         all-fields (schema/all-fields schema kind)]
     [:div.container.az-page
      (backlink ctx)
-     [:h1 (when icon [:span.az-icon icon]) (name kind)]
+     (page-title icon kind)
      (when doc (into [:div.kind_doc] (linkify doc)))
      (when (seq parents)
        (-> [:div.az-extends [:b "Extends: "]]
@@ -147,7 +165,7 @@
   (let [{:keys [values doc]} (get-in schema [:enums enum])]
     [:div.container.az-page
      (backlink ctx)
-     [:h1 (name enum)]
+     (page-title nil enum)
      (when doc (into [:div.kind_doc] (linkify doc)))
      [:table.table
       [:thead [:tr [:th "values"] [:th "doc"]]]
