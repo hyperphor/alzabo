@@ -239,9 +239,13 @@
       (.addEventListener svg "mouseleave" #(hover! nil))
       (.addEventListener svg "click"
                          (fn [e]
-                           (when-let [kind (and (plain-click? e) (graph/element-kind (.-target e)))]
-                             (.preventDefault e)
-                             (navigate! kind)))))
+                           (when (plain-click? e)
+                             (if-let [kind (graph/element-kind (.-target e))]
+                               (do (.preventDefault e)
+                                   (navigate! kind))
+                               ;; Background (or edge) click clears the selection, via hashchange -> route!
+                               (when (seq (.-hash js/location))
+                                 (set! (.-hash js/location) "")))))))
     (graph/install-side-toggle!)
     (when lists
       (.addEventListener lists "mouseover"
