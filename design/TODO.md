@@ -1,4 +1,11 @@
+# Small annoyance in new UI
+once a kind node has been selected, you cant get back to the default view
+
+
 # interactivity revamp
+
+This might require an entirely new UI technology. Make some suggestions. It might be possible to have graphviz do the layout and have something else display and handle interactivity
+
 ## Search widget should be on all pages, not just main schema
 ## Jeff: search should highlight node in graph
 ## graph and the kind list should mutually highlight

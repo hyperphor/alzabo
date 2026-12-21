@@ -100,6 +100,7 @@ a.kind {
 
 .nowrap { white-space: nowrap; }
 .az-icon { font-size: 1.5em; margin-right: 0.2em; }
+.az-real-name { margin-top: -0.4em; margin-bottom: 0.6em; color: #666; font-family: monospace; }
 .az-extends {
   margin: 1em 0;
   padding: 0.5em;
