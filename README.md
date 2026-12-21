@@ -119,4 +119,5 @@ Alzabo can generate a complete domain ontology for you using an LLM, including i
 - 1.3.5  Make edge labels plural-aware, upgrade deps
 - 1.3.6  Fix Entities section rendering blank for single-category schemas
 - 2.1.0  Search matches camelCase name words and ranks name matches first; packed graph layout (`:pack?`) for large taxonomies
+- 2.1.1  Library jar no longer bundles compiled dependencies; singular humanized kind names, doc column after type, background click clears the graph selection
 

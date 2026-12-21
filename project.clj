@@ -1,4 +1,4 @@
-(defproject com.hyperphor/alzabo "2.1.0"
+(defproject com.hyperphor/alzabo "2.1.1"
   :description "Semantic schema format and tools, for Datomic and other uses."
   :url "http://github.com/hyperphor/alzabo"
   :license {:name "Apache 2 License"
@@ -44,13 +44,14 @@
                       ["cljsbuild" "once"]
                       ["run" "resources/candel/candel-config.edn" "server" ]
                       ]}
-  :main hyperphor.alzabo.core
+  ;; skip-aot: otherwise the library jar ships compiled copies of every dependency
+  :main ^:skip-aot hyperphor.alzabo.core
   :target-path "target/%s"
   :profiles {;; Jena is only needed by import.turtle; provided so library consumers don't inherit it
              :provided {:dependencies [[org.apache.jena/jena-arq "3.16.0"]]}
-             :library {:prep-tasks ["compile" ["cljsbuild" "once"]]
+             :library {:prep-tasks ["compile" ["cljsbuild" "once" "uberjar"]]
                        }
-             :uberjar {;; :aot :all
+             :uberjar {:aot [hyperphor.alzabo.core]
                        :prep-tasks ["compile" ["cljsbuild" "once" "uberjar"]]
                        :omit-source true}
              :dev {:dependencies [[cider/piggieback "0.3.10"]
@@ -90,7 +91,8 @@
                         }}}
              }
 
-  :clean-targets ^{:protect false} ["resources/public/js"
+  :clean-targets ^{:protect false} [:target-path
+                                    "resources/public/js"
                                     "resources/schema"
                                     "resources/public/schema"]
 
