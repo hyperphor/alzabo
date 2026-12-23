@@ -306,3 +306,13 @@
     (schema->html schema output-path)
     (is (re-find #"<h2>Concepts</h2>" (slurp (str output-path "a.html"))))
     (is (re-find #"reach every concept in every group" (slurp (str output-path "index.html"))))))
+
+(deftest test-field-label
+  (let [schema {:title "Labelled" :render {:edge-labels? true}
+                :kinds {:A {:fields {:makes-B {:type :B :label "makes"} :owns {:type :B}}}
+                        :B {:fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (let [dot (slurp (str output-path "schema.dot"))]
+      (is (re-find #"xlabel=\" makes\"" dot) "a field's :label is its edge label")
+      (is (re-find #"xlabel=\" owns\"" dot) "without one, the field's name is"))))

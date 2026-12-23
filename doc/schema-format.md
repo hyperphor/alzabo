@@ -24,6 +24,7 @@ A field definition is a map with attributes:
  - a map of the form `{:* <type>}` (defines a Datomic homogenous tuple)
    Default is `:string`
 -`:doc` a string
+-`:label` text for the field's edge in the graph, instead of its name (names are unique within a kind, labels need not be)
 -`:cardinality` Either `:one` (default) or `:many`
 - `:unique?` Either `:identity` or `:value`, see [Datomic doc](https://docs.datomic.com/on-prem/schema.html#operational-schema-attributes) for details.
 -`:unique-id` (deprecated) `true` means the same as `:unique :identity`

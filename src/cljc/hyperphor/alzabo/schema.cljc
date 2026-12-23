@@ -60,9 +60,10 @@
        ~@(when (seq required-keys)
            [`#(set/subset? ~required-keys (set (keys %)))]))))
 
+(s/def ::label string?)
 (s/def ::field (strict-keys :req-un []
                             :opt-un [::type ::cardinality ::required? ::unique? ::component?
-                                     ::doc ::examples
+                                     ::doc ::label ::examples
                                      ::index ::attribute
                                      ::min ::max]))
 

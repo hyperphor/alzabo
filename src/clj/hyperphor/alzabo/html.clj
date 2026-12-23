@@ -291,7 +291,7 @@
                         (when taxonomy? {:constraint false})
                         (when (edge-label? edge-labels? field to)
                           ;; Leading space keeps the label off its edge; dot has no edge label margin
-                          {(if xlabels? :xlabel :label) (str " " (name field))}))]
+                          {(if xlabels? :xlabel :label) (str " " (or (get-in kinds [from :fields field :label]) (name field)))}))]
                 ;; Inheritance edges, dashed (child -> parent); with :taxonomy? laid out parent-first so the tree reads top-down
                 (if taxonomy?
                   [(clean to)
