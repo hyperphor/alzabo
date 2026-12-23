@@ -132,7 +132,8 @@
                 :kinds {:Thing {:group :a :fields {}}
                         :Widget {:group :a :extends :Thing :fields {:madeBy {:type :Maker}}}
                         :Maker {:group :b :fields {}}
-                        :Gadget {:group :b :extends :Thing :fields {}}}}
+                        :Gadget {:group :b :extends :Thing :fields {}}
+                        :Gizmo {:group :b :fields {:usedBy {:type :Widget} :secret {:type :string}}}}}
         output-path (str (fs/temp-dir "alzabo") "/")]
     (schema->html schema output-path)
     (let [files (set (map fs/base-name (fs/list-dir output-path)))
@@ -140,10 +141,14 @@
           b (slurp (str output-path "b.html"))
           widget (slurp (str output-path "Widget.html"))]
       (is (every? files ["index.html" "a.html" "b.html" "a.dot" "b.dot" "Thing.html" "Maker.html" "schema.js"]))
-      (testing "a group page draws its own kinds, and out-of-group parents as ghosts"
+      (testing "a group page draws its own kinds, and kinds of other groups it is linked to as ghosts"
         (is (re-find #"data-group=\"a\"" a))
         (is (re-find #"k__Widget" a))
-        (is (not (re-find #"k__Maker" a)))
+        (is (re-find #"k__Maker" a))                    ;Widget's madeBy points at it
+        (is (re-find #"r__Widget__madeBy__Maker" a))
+        (is (not (re-find #"<tr data-kind=\"Maker\"" a)) "ghosts are not listed")
+        (is (re-find #"r__Gizmo__usedBy__Widget" a) "a link into the group from another group's kind")
+        (is (not (re-find #"secret" a)) "a ghost keeps only its fields into the group")
         (is (re-find #"k__Thing" b))                    ;Gadget's parent, drawn as a ghost
         (is (not (re-find #"<tr data-kind=\"Thing\"" b)) "ghosts are not listed"))
       (testing "kind pages name their group and link back to its page"
@@ -291,3 +296,13 @@
       (is (every? #(s/includes? svg %) ["Animal" "Dog"])))
     (testing "the node attributes of a kind reach the drawing"
       (is (s/includes? svg "#1a7f37")))))
+
+(deftest test-terms
+  (let [schema {:title "Termed"
+                :terms {:kind "concept" :kinds "concepts"}
+                :groups {:a {:label "Group A" :order 0}}
+                :kinds {:Thing {:group :a :fields {}}}}
+        output-path (str (fs/temp-dir "alzabo") "/")]
+    (schema->html schema output-path)
+    (is (re-find #"<h2>Concepts</h2>" (slurp (str output-path "a.html"))))
+    (is (re-find #"reach every concept in every group" (slurp (str output-path "index.html"))))))

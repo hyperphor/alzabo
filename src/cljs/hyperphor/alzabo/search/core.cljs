@@ -167,8 +167,8 @@
 (defn render-item
   [[type & params] user-string]
   (case type
-    kind [:div "Kind " (kind-link (first params) (highlight-name (name (first params)) user-string))]
-    prop [:div "Property " (highlight-name (name (second params)) user-string) " of kind "
+    kind [:div (render/capitalized-term @(rf/subscribe [:schema]) :kind) " " (kind-link (first params) (highlight-name (name (first params)) user-string))]
+    prop [:div "Property " (highlight-name (name (second params)) user-string) " of " (render/term @(rf/subscribe [:schema]) :kind) " "
           (kind-link (first params))
           [:div.doc (highlight-name (get-in @(rf/subscribe [:schema]) [:kinds (first params) :fields (second params) :doc]) user-string)]]
     enum [:div "Enumeration " (kind-link (first params) (highlight-name (name (first params)) user-string))]
@@ -182,7 +182,7 @@
                        (when-let [doc (or (:doc ap) (:label ap))] [:div.doc (highlight-name doc user-string)])])
     instance (let [[kind id] params
                    inst (some #(when (= id (:id %)) %) (schema/instances @(rf/subscribe [:schema]) kind))]
-               [:div "Instance " (highlight-name (schema/instance-name inst) user-string) " of kind "
+               [:div "Instance " (highlight-name (schema/instance-name inst) user-string) " of " (render/term @(rf/subscribe [:schema]) :kind) " "
                 (kind-link kind)
                 (when-let [doc (:doc inst)] [:div.doc (highlight-name doc user-string)])])
     enum-value [:div "Value "

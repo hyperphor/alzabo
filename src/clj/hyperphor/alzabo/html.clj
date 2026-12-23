@@ -157,7 +157,7 @@
       [:div.az-lists
        (when explanation
          (into [:div.explanation] explanation))
-       [:h2 "Entities"]                 ;aka Kinds, I suppose this should be configurable
+       [:h2 (if (get-in schema [:terms :kinds]) (render/capitalized-term schema :kinds) "Entities")]
        (for [category-name used]
          (let [kinds (category-name groups)
                category (category-name categories)]
@@ -434,20 +434,32 @@
   (frequencies (map :group (vals kinds))))
 
 (def ^:private external-category
-  {:label "Parent in another group"
+  {:label "In another group"
    :color "#eeeeee"
    :node-attrs {:style "dashed,filled" :fontcolor "#666666" :color "#999999"}})
 
 (defn- group-schema
-  "`schema` restricted to the kinds of `group`, plus each one's parents from other groups as bare :ghost? kinds
-  (so a group's graph shows what it hangs from). Other links out of the group are absent."
+  "`schema` restricted to the kinds of `group`, plus the kinds of other groups it is linked to, as bare :ghost? kinds
+  (so a group's graph shows what it hangs from and what it connects to): each one's parents, the kinds its fields
+  refer to, and the kinds whose fields refer to it. A ghost keeps only the fields that point into the group, so
+  those links are drawn and nothing else of it is."
   [schema group]
-  (let [own (into {} (filter (fn [[_ k]] (= group (:group k)))) (:kinds schema))
-        ghosts (into {} (for [p (distinct (mapcat #(schema/get-parents schema %) (keys own)))
-                              :when (and (get-in schema [:kinds p]) (not (contains? own p)))]
-                          [p (-> (get-in schema [:kinds p])
+  (let [kinds (:kinds schema)
+        own (into {} (filter (fn [[_ k]] (= group (:group k)))) kinds)
+        outside? #(and (get kinds %) (not (contains? own %)))
+        refs-into-own (fn [kind]
+                        (into {} (filter (fn [[fname _]]
+                                           (some (fn [[f ref _]] (and (= f fname) (contains? own ref)))
+                                                 (render/kind-relations kind schema))))
+                              (get-in kinds [kind :fields])))
+        linked (set (concat (filter outside? (mapcat #(schema/get-parents schema %) (keys own)))
+                            (filter outside? (mapcat (fn [kind] (map second (render/kind-relations kind schema)))
+                                                     (keys own)))
+                            (filter #(and (outside? %) (seq (refs-into-own %))) (keys kinds))))
+        ghosts (into {} (for [k linked]
+                          [k (-> (get kinds k)
                                  (select-keys [:doc :uri :group :icon])
-                                 (assoc :fields {} :category :external :ghost? true))]))]
+                                 (assoc :fields (refs-into-own k) :category :external :ghost? true))]))]
     (-> schema
         (assoc :kinds (merge own ghosts))
         (assoc-in [:categories :external] external-category))))
@@ -517,7 +529,7 @@
                  (s/join (for [[g {:keys [label color doc]}] (ordered-groups schema)]
                            (format "%s [label=%s URL=%s tooltip=%s fillcolor=%s];\n"
                                    (q (name g))
-                                   (q (str (or label (name g)) "\n" (get counts g 0) " kinds"))
+                                   (q (str (or label (name g)) "\n" (get counts g 0) " " (render/term schema :kinds)))
                                    (q (group-url g)) (q (or doc "")) (q (or color overview-default-color)))))
                  (s/join (for [[[a b] n] (take overview-max-edges (sort-by (comp - val) (cross-group-edges schema)))]
                            (format "%s -> %s [penwidth=%.2f tooltip=%s];\n"
@@ -532,7 +544,7 @@
   (let [counts (group-counts schema)]
     [:div.container.az-groups-index
      (when explanation (into [:div.explanation] explanation))
-     [:p.az-intro "Each group below has its own graph. Search (top right) and links reach every kind in every group."]
+     [:p.az-intro (str "Each group below has its own graph. Search (top right) and links reach every " (render/term schema :kind) " in every group.")]
      (overview-legend schema)
      [:div.az-overview (raw-string (overview-svg schema))]
      (for [gs (partition-by (comp :section second) (ordered-groups schema))]

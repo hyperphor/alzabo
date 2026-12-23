@@ -7,6 +7,7 @@ Schemas are represented as EDN maps. See [an example](test/resources/schema/raws
 - `:include` an array of pathnames to schemas to merge in
 - `:kinds` a map of kind names (keywords) to kind definitions (see below)
 - `:groups` (optional) a map of group names (keywords) to `{:label :doc :section :order :color}`; see Groups below
+- `:terms` (optional) the words the documentation uses for a kind: `{:kind "concept" :kinds "concepts"}`, in its headings, search results and overview. The defaults are "kind" and "kinds" (and "Entities" for the list heading)
 - `:enums` A map of enum names (keywords) to sequence of enum values (also keywords, generally namespaced)
 
 A kind definition is a map with attributes:
@@ -36,7 +37,7 @@ The defined primitives are `#{:string :boolean :float :double :long :bigint :big
 
 For a schema too big for one graph (an ontology split into modules, say), give kinds a `:group` and the
 schema a `:groups` map. The HTML output then has one graph page per group (`<group>.html`), with each
-group's parents from other groups drawn as dashed grey nodes, plus an `index.html` overview of the groups
+group's parents, and the kinds it links to or is linked from, in other groups drawn as dashed grey nodes, plus an `index.html` overview of the groups
 and the links between them. Search, kind pages and links still cover every kind: a link to a kind in another
 group goes to that group's page, with the kind selected. `:section` headings the group in the nav and overview,
 and `:order` sorts groups (a map's own key order is not reliable beyond a few entries).

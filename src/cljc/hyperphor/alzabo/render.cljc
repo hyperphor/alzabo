@@ -11,6 +11,17 @@
 (defn isa-id [child parent] (str "isa__" (name child) "__" (name parent)))
 (defn category-class [category] (str "cat__" (name category)))
 
+(defn term
+  "The word the UI uses for `which` (:kind or :kinds) in `schema`: its :terms entry, else \"kind\" or \"kinds\"."
+  [schema which]
+  (or (get-in schema [:terms which]) (case which :kind "kind" :kinds "kinds")))
+
+(defn capitalized-term
+  "`term` with its first letter in upper case."
+  [schema which]
+  (let [word (term schema which)]
+    (str (.toUpperCase (subs word 0 1)) (subs word 1))))
+
 (defn kind-relations
   "[field target cardinality] for each field of `kind` whose type is a kind; tuple components become field0, field1..."
   [kind {:keys [kinds]}]

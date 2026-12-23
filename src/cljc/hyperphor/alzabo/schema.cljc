@@ -81,6 +81,7 @@
 ;;; graph per group while search and links span the whole schema.
 (s/def ::group keyword?)
 (s/def ::groups (s/map-of keyword? map?))
+(s/def ::terms (s/map-of #{:kind :kinds} string?))
 
 ;;; Descriptive metadata beyond :doc, e.g. an ontology class's skos:scopeNote or rdfs:seeAlso. Keys are
 ;;; arbitrary keywords (importers use prefix/localName, e.g. :skos/scopeNote); a value is a string or a
@@ -169,7 +170,7 @@
 (s/def ::annotation-properties (s/map-of keyword? ::annotation-property))
 
 (s/def ::schema (s/keys :req-un [::kinds]
-                        :opt-un [::enums ::annotation-properties ::version ::title ::groups
+                        :opt-un [::enums ::annotation-properties ::version ::title ::groups ::terms
                                  ::categories ::explanation ::render]))
 
 ;; Forward declaration for inheritance validation (defined later in file)
